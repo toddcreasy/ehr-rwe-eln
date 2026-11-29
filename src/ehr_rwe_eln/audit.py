@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import psycopg
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from ehr_rwe_eln.synth.release import code_version
@@ -117,11 +118,8 @@ def record_run(
 
 def verify_chain(con: psycopg.Connection) -> tuple[int, str] | None:
     """The first run that breaks the chain and why, or None when every row checks out."""
-    cur = con.execute(CHAIN)
-    columns = [c.name for c in cur.description]
     expected_prev = GENESIS
-    for values in cur:
-        row = dict(zip(columns, values, strict=True))
+    for row in con.cursor(row_factory=dict_row).execute(CHAIN):
         if row["prev_hash"] != expected_prev:
             return row["run_id"], "prev_hash does not match the row before it"
         if row_hash(row) != row["row_hash"]:

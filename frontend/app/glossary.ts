@@ -29,6 +29,10 @@ export const GLOSSARY = {
     name: "Common Data Model",
     def: "A shared database layout: data from any source put into it can be analyzed by the same code, unchanged.",
   },
+  CFR: {
+    name: "Code of Federal Regulations",
+    def: "The US federal rules. Title 21 Part 11 is the FDA's rule for electronic records and signatures in regulated work, including audit trails.",
+  },
   CI: {
     name: "Confidence interval",
     def: "A range around an estimate, here at 95%, that says how sure the estimate is.",
