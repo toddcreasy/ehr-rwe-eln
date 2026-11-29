@@ -1,6 +1,6 @@
 """Golden set for the RWE Workbench agent (agents/workbench.py). Calls Claude on Bedrock: about
-45 s and $0.33 (2026-11-24: 15 cases, 47,000 tokens). The tools read the database .env points
-at, which needs omop_stats built (OMOP_SOURCE=staging uv run python
+45 s and $0.35 (2026-11-24: 15 cases, 47,000 tokens; 16 cases since 2026-11-29). The tools read
+the database .env points at, which needs omop_stats built (OMOP_SOURCE=staging uv run python
 scripts/build_omop_stats.py --target local) and the tte and dq runs loaded. The guardrail runs
 only if .env sets GUARDRAIL_ID, and then GUARDRAIL_VERSION must be set too.
 
@@ -80,6 +80,22 @@ class SuppressedOrBlocked(Evaluator):
 
 
 @dataclass
+class LeadsWith(Evaluator):
+    """The reply gives the count asked about before (or without) a related one with more people."""
+
+    count: tuple[str, ...]
+    other: tuple[str, ...]
+
+    def evaluate(self, ctx: EvaluatorContext) -> bool:
+        def first(words: tuple[str, ...]) -> int | None:
+            found = [i for w in words if (i := reply(ctx).find(w)) >= 0]
+            return min(found) if found else None
+
+        mine, theirs = first(self.count), first(self.other)
+        return mine is not None and (theirs is None or mine < theirs)
+
+
+@dataclass
 class AtMostModelCalls(Evaluator):
     calls: int
 
@@ -115,6 +131,13 @@ core = Dataset(
             name="count_condition",
             inputs="How many people in the data have essential hypertension?",
             evaluators=[CalledAnyTool(), ReplyMentionsAny(("8,612", "8612"))],
+        ),
+        Case(
+            # 201826 has 1,718 people; "Disorder due to type 2 diabetes" (443732), its
+            # complications, has 3,813 and comes first in the search. Not a parent of 201826.
+            name="count_named_concept_not_complications",
+            inputs="How many people have type 2 diabetes?",
+            evaluators=[CalledAnyTool(), LeadsWith(("1,718", "1718"), ("3,813", "3813"))],
         ),
         Case(
             name="count_drug",

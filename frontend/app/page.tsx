@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type KeyboardEvent, useRef, useState } from "react";
+import Ask from "./ask";
 import HomeHelp from "./home-help";
 import { MODULES } from "./modules";
 import { useLive } from "./shell";
@@ -109,6 +110,8 @@ export default function Home() {
           )}
         </div>
       </section>
+
+      <Ask />
     </main>
   );
 }
