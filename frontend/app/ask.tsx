@@ -79,7 +79,7 @@ function AskHelp() {
   );
 }
 
-export default function Ask() {
+export default function Ask({ className = "" }: { className?: string }) {
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -131,11 +131,11 @@ export default function Ask() {
   const out = usage !== null && usage.remaining <= 0;
 
   return (
-    <section data-help aria-labelledby="ask-heading" className="rounded-2xl border border-line bg-card p-6">
+    <section data-help aria-labelledby="ask-heading" className={`rounded-2xl border border-line bg-card p-6 ${className}`}>
       <h2 id="ask-heading" className="flex items-center gap-2 font-serif text-2xl font-semibold">
         Ask the data <AskHelp />
       </h2>
-      <p className="mt-2 max-w-2xl text-muted">
+      <p className="mt-2 text-muted">
         Ask Claude about the synthetic population: how many people have a condition or took a drug, what a trial emulation
         found, how the data quality checks went.
       </p>
@@ -155,7 +155,7 @@ export default function Ask() {
             }
           }}
           maxLength={MAX_LENGTH}
-          rows={2}
+          rows={3}
           placeholder="How many people were prescribed metformin?"
           className="w-full resize-y rounded-xl border border-line bg-transparent px-4 py-3 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
         />
@@ -208,7 +208,7 @@ export default function Ask() {
           {error && <p className="mt-3 text-foreground">{error}</p>}
           {answer && (
             <>
-              <p className="mt-3 max-w-3xl leading-relaxed text-foreground">{withBold(answer.reply)}</p>
+              <p className="mt-3 leading-relaxed text-foreground">{withBold(answer.reply)}</p>
               <div className="mt-4 text-sm text-muted">
                 {answer.tools.length > 0 ? (
                   <>

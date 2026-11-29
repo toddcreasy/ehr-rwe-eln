@@ -26,8 +26,11 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6">
-      <section data-help className="max-w-3xl">
+    // Two columns on wide screens: the intro and the sections on the left, the question box on
+    // the right, pinned while the left scrolls. Narrower, they stack in source order: intro,
+    // question box, sections.
+    <main className="mx-auto grid w-full max-w-7xl items-start gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[minmax(0,1fr)_26rem]">
+      <section data-help className="max-w-3xl lg:col-start-1 lg:row-start-1">
         <p className="text-sm font-medium tracking-wide text-accent uppercase">Synthetic patients only</p>
         <h1 className="mt-2 font-serif text-3xl leading-tight font-semibold sm:text-4xl">
           One synthetic population, five ways to turn it into evidence.
@@ -41,8 +44,10 @@ export default function Home() {
         </p>
       </section>
 
-      <section>
-        <div role="tablist" aria-label="Sections" onKeyDown={onKey} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <Ask className="lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto" />
+
+      <section className="lg:col-start-1 lg:row-start-2">
+        <div role="tablist" aria-label="Sections" onKeyDown={onKey} className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-5">
           {MODULES.map((mod, i) => {
             const active = i === picked;
             const top = mod.figures(live)[0];
@@ -83,7 +88,7 @@ export default function Home() {
           role="tabpanel"
           id="section-panel"
           aria-labelledby={`tab-${m.key}`}
-          className="mt-4 grid gap-6 rounded-2xl border border-line bg-card p-6 lg:grid-cols-[1fr_auto]"
+          className="mt-4 grid gap-6 rounded-2xl border border-line bg-card p-6 2xl:grid-cols-[1fr_auto]"
         >
           <div className="max-w-2xl">
             <h2 className="font-serif text-2xl font-semibold">{m.summary}</h2>
@@ -96,7 +101,7 @@ export default function Home() {
             </Link>
           </div>
           {figures.length > 0 && (
-            <dl className="grid content-start gap-3 sm:grid-cols-3 lg:w-80 lg:grid-cols-1">
+            <dl className="grid content-start gap-3 sm:grid-cols-3 2xl:w-72 2xl:grid-cols-1">
               {figures.map((f) => (
                 <div
                   key={f.label}
@@ -110,8 +115,6 @@ export default function Home() {
           )}
         </div>
       </section>
-
-      <Ask />
     </main>
   );
 }
