@@ -4,14 +4,21 @@ What changed in each release of RWE Workbench, newest first. A release is a `vX.
 
 ## Unreleased
 
+## v0.4.0 (2026-11-29)
+
+Ask the data from the home page, and see the audit trail.
+
 ### Added
 
-- An "Ask the data" box on the home page: ask Claude about the synthetic population and see what it looked up for each answer, within the same daily and hourly limits as the API.
+- An "Ask the data" box on the home page: ask Claude about the synthetic population and see what it looked up for each answer, within the same daily and hourly limits as the API (#91).
+- An audit trail page, linked from the footer: run and token counts by agent and model, guardrail blocks, and whether the hash chain checks, from `/api/audit/summary`. Counts only, no prompts or replies (#90).
 
 ### Changed
 
-- The agent answers with the concept a question names, not a related one with more people, and calls "X due to Y" concepts complications rather than broader ones. A golden-set case checks type 2 diabetes (1,718 people), which used to come back as its complications (3,813).
-- `/api/agent` returns the run's tool calls with its answer.
+- The agent answers with the concept a question names, not a related one with more people, and calls "X due to Y" concepts complications rather than broader ones. A golden-set case checks type 2 diabetes (1,718 people), which used to come back as its complications (3,813) (#91).
+- `/api/agent` returns the run's tool calls with its answer (#91).
+- The home page splits into two columns when there is room, with the question box beside the sections, and its type and section cards are smaller, all five on one row (#91).
+- The "?" help buttons are smaller beside large headings (#91).
 
 ## v0.3.0 (2026-11-29)
 
