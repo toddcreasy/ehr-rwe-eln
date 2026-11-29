@@ -114,7 +114,7 @@ export default function Audit() {
               </div>
               <div className="mt-1 text-sm text-muted">
                 {summary.chain.intact
-                  ? `All ${fmt(summary.runs)} runs checked just now: each row matches its own fingerprint and links to the one before it.`
+                  ? "Checked within the last five minutes: every row matched its own fingerprint and linked to the one before it."
                   : summary.chain.why}
               </div>
             </div>

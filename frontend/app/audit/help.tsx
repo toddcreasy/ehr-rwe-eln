@@ -83,7 +83,7 @@ export function ChainHelp({ summary }: { summary: Summary }) {
       </p>
       <p>
         {summary.chain.intact
-          ? `It passed: all ${fmt(summary.runs)} rows match and link.`
+          ? "It passed: every row it checked matched and linked."
           : `It failed at run ${summary.chain.broken_at}: ${summary.chain.why}.`}
       </p>
       <p>
