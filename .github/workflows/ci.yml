@@ -61,6 +61,17 @@ jobs:
           mkdir -p bin && unzip -q -o tf.zip terraform -d bin && unzip -q -o tflint.zip tflint -d bin && tar -xzf trivy.tar.gz -C bin trivy
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: terraform fmt -check -recursive -diff infra/terraform
+      # The shared modules live in toddcreasy/project-template, which is private. MODULES_TOKEN is a
+      # fine-grained token with read-only Contents on that one repo; git sends it only to that URL.
+      - name: Let Terraform fetch the shared modules
+        env:
+          MODULES_TOKEN: ${{ secrets.MODULES_TOKEN }}
+        run: |
+          if [ -z "$MODULES_TOKEN" ]; then echo "::error::MODULES_TOKEN secret is not set"; exit 1; fi
+          auth=$(printf 'x-access-token:%s' "$MODULES_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git config --global http.https://github.com/toddcreasy/project-template.git/.extraheader \
+            "AUTHORIZATION: basic $auth"
       - name: Validate each stack
         run: |
           for stack in bootstrap foundation app; do
