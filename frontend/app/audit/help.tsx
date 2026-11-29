@@ -1,5 +1,5 @@
 import { Help, Term } from "../help";
-import { AGENTS, type Summary } from "./page";
+import { AGENTS, type Summary } from "./summary";
 
 // Help notes for the audit trail page. Facts come from src/ehr_rwe_eln/audit.py and migration 023;
 // the counts come from the summary on screen.
@@ -79,7 +79,7 @@ export function ChainHelp({ summary }: { summary: Summary }) {
       <p>
         Each row stores a fingerprint, a <Term t="SHA-256" /> hash, of its own fields plus the fingerprint of the row before
         it. Change anything in an old row and its fingerprint no longer matches; remove a row from the middle and the next
-        one no longer links. The check reruns every row each time this page loads.
+        one no longer links. The check reruns every row, at most once every five minutes.
       </p>
       <p>
         {summary.chain.intact

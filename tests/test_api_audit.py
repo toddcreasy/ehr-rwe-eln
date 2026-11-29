@@ -19,6 +19,7 @@ def client(pg, dq_schema, monkeypatch):
         return contextlib.nullcontext(pg)
 
     monkeypatch.setattr(main.audit, "connect", connect)
+    main.audit._chain_cache.update(at=None, broken=None)
     return TestClient(main.app)
 
 
@@ -83,3 +84,20 @@ def test_summary_of_an_empty_trail(client):
     got = client.get("/api/audit/summary").json()
     assert (got["runs"], got["tokens"], got["first_run"], got["by_agent"]) == (0, 0, None, [])
     assert got["chain"]["intact"]
+
+
+def test_summary_reruns_the_chain_check_only_after_the_ttl(client, monkeypatch):
+    from ehr_rwe_eln.api import audit
+
+    checks = []
+    clock = [1000.0]
+    monkeypatch.setattr(audit, "verify_chain", lambda con: checks.append(1))
+    monkeypatch.setattr(audit.time, "monotonic", lambda: clock[0])
+
+    for _ in range(3):
+        client.get("/api/audit/summary")
+    assert len(checks) == 1
+
+    clock[0] += audit.CHAIN_TTL_S
+    client.get("/api/audit/summary")
+    assert len(checks) == 2
