@@ -5,41 +5,46 @@
 # Account-wide: it records every project in the account, not just this one.
 
 locals {
-  trail_name = local.name
-  trail_arn  = "arn:aws:cloudtrail:${local.region}:${local.account_id}:trail/${local.trail_name}"
+  trail_name        = local.name
+  cloudtrail_bucket = "${local.name}-cloudtrail-${local.account_id}"
+  trail_arn         = "arn:aws:cloudtrail:${local.region}:${local.account_id}:trail/${local.trail_name}"
 }
 
-resource "aws_s3_bucket" "cloudtrail" {
-  bucket = "${local.name}-cloudtrail-${local.account_id}"
+# CloudTrail may write only for this trail; the module adds the TLS rule.
+module "cloudtrail_bucket" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/private-bucket?ref=modules-v1.0.0"
+
+  name             = local.cloudtrail_bucket
+  policy_documents = [data.aws_iam_policy_document.cloudtrail_bucket.json]
 }
 
-resource "aws_s3_bucket_public_access_block" "cloudtrail" {
-  bucket                  = aws_s3_bucket.cloudtrail.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+moved {
+  from = aws_s3_bucket.cloudtrail
+  to   = module.cloudtrail_bucket.aws_s3_bucket.this
 }
 
-resource "aws_s3_bucket_ownership_controls" "cloudtrail" {
-  bucket = aws_s3_bucket.cloudtrail.id
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
+moved {
+  from = aws_s3_bucket_public_access_block.cloudtrail
+  to   = module.cloudtrail_bucket.aws_s3_bucket_public_access_block.this
 }
 
-# trivy:ignore:AWS-0132 SSE-S3 rather than a customer managed key ($1/month); private, TLS only, CloudTrail-only writes.
-resource "aws_s3_bucket_server_side_encryption_configuration" "cloudtrail" {
-  bucket = aws_s3_bucket.cloudtrail.id
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
+moved {
+  from = aws_s3_bucket_ownership_controls.cloudtrail
+  to   = module.cloudtrail_bucket.aws_s3_bucket_ownership_controls.this
+}
+
+moved {
+  from = aws_s3_bucket_server_side_encryption_configuration.cloudtrail
+  to   = module.cloudtrail_bucket.aws_s3_bucket_server_side_encryption_configuration.this
+}
+
+moved {
+  from = aws_s3_bucket_policy.cloudtrail
+  to   = module.cloudtrail_bucket.aws_s3_bucket_policy.this
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "cloudtrail" {
-  bucket = aws_s3_bucket.cloudtrail.id
+  bucket = module.cloudtrail_bucket.id
   rule {
     id     = "expire-after-a-year"
     status = "Enabled"
@@ -50,12 +55,11 @@ resource "aws_s3_bucket_lifecycle_configuration" "cloudtrail" {
   }
 }
 
-# CloudTrail may write only for this trail; nothing gets in without TLS.
 data "aws_iam_policy_document" "cloudtrail_bucket" {
   statement {
     sid       = "CloudTrailAclCheck"
     actions   = ["s3:GetBucketAcl"]
-    resources = [aws_s3_bucket.cloudtrail.arn]
+    resources = ["arn:aws:s3:::${local.cloudtrail_bucket}"]
     principals {
       type        = "Service"
       identifiers = ["cloudtrail.amazonaws.com"]
@@ -69,7 +73,7 @@ data "aws_iam_policy_document" "cloudtrail_bucket" {
   statement {
     sid       = "CloudTrailWrite"
     actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.cloudtrail.arn}/AWSLogs/${local.account_id}/*"]
+    resources = ["arn:aws:s3:::${local.cloudtrail_bucket}/AWSLogs/${local.account_id}/*"]
     principals {
       type        = "Service"
       identifiers = ["cloudtrail.amazonaws.com"]
@@ -85,35 +89,15 @@ data "aws_iam_policy_document" "cloudtrail_bucket" {
       values   = ["bucket-owner-full-control"]
     }
   }
-  statement {
-    sid       = "DenyInsecureTransport"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.cloudtrail.arn, "${aws_s3_bucket.cloudtrail.arn}/*"]
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
-}
-
-resource "aws_s3_bucket_policy" "cloudtrail" {
-  bucket = aws_s3_bucket.cloudtrail.id
-  policy = data.aws_iam_policy_document.cloudtrail_bucket.json
 }
 
 # trivy:ignore:AWS-0015 Logs are encrypted with SSE-S3; a customer managed key costs $1/month and adds little for one account.
 resource "aws_cloudtrail" "main" {
   name                          = local.trail_name
-  s3_bucket_name                = aws_s3_bucket.cloudtrail.id
+  s3_bucket_name                = module.cloudtrail_bucket.id
   is_multi_region_trail         = true
   include_global_service_events = true
   enable_log_file_validation    = true
 
-  depends_on = [aws_s3_bucket_policy.cloudtrail]
+  depends_on = [module.cloudtrail_bucket]
 }

@@ -21,11 +21,11 @@ data "aws_iam_policy_document" "app_build" {
   }
   statement {
     actions   = ["s3:GetObject", "s3:GetObjectVersion"]
-    resources = ["${aws_s3_bucket.gwas.arn}/build/app-*"]
+    resources = ["${module.genomics_bucket.arn}/build/app-*"]
   }
   statement {
     actions   = ["s3:GetBucketAcl", "s3:GetBucketLocation"]
-    resources = [aws_s3_bucket.gwas.arn]
+    resources = [module.genomics_bucket.arn]
   }
   # GetAuthorizationToken has no resource-level permissions; the push is limited to this repository.
   statement {
@@ -41,7 +41,7 @@ data "aws_iam_policy_document" "app_build" {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    resources = [aws_ecr_repository.app.arn]
+    resources = [module.ecr_app.arn]
   }
 }
 
@@ -58,7 +58,7 @@ resource "aws_codebuild_project" "app" {
   # The runner sets the source to build/app-<commit>.zip and TAG to the commit for each build.
   source {
     type     = "S3"
-    location = "${aws_s3_bucket.gwas.id}/build/app.zip"
+    location = "${module.genomics_bucket.id}/build/app.zip"
     buildspec = yamlencode({
       version = "0.2"
       phases = {
@@ -88,7 +88,7 @@ resource "aws_codebuild_project" "app" {
 
     environment_variable {
       name  = "REPOSITORY"
-      value = aws_ecr_repository.app.repository_url
+      value = module.ecr_app.repository_url
     }
     environment_variable {
       name  = "TAG"

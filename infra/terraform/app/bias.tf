@@ -13,29 +13,21 @@ locals {
   bias_image_tag = substr(sha256(join("", [for f in local.bias_files : filesha256("${path.module}/../../../docker/${f}")])), 0, 12)
 }
 
-resource "aws_ecr_repository" "bias" {
-  name                 = "${local.name}-bias"
-  image_tag_mutability = "IMMUTABLE"
+module "ecr_bias" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/ecr-repo?ref=modules-v1.0.0"
 
-  image_scanning_configuration {
-    scan_on_push = true
-  }
+  name        = "${local.name}-bias"
+  keep_images = 5
 }
 
-resource "aws_ecr_lifecycle_policy" "bias" {
-  repository = aws_ecr_repository.bias.name
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "keep the 5 newest images"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 5
-      }
-      action = { type = "expire" }
-    }]
-  })
+moved {
+  from = aws_ecr_repository.bias
+  to   = module.ecr_bias.aws_ecr_repository.this
+}
+
+moved {
+  from = aws_ecr_lifecycle_policy.bias
+  to   = module.ecr_bias.aws_ecr_lifecycle_policy.this
 }
 
 # The task: reads and writes the bucket's studies/ and its own reference/ prefixes, and lists
@@ -50,14 +42,14 @@ data "aws_iam_policy_document" "bias" {
   statement {
     actions = ["s3:GetObject", "s3:PutObject"]
     resources = [
-      "${aws_s3_bucket.gwas.arn}/studies/*",
-      "${aws_s3_bucket.gwas.arn}/reference/vep/*",
-      "${aws_s3_bucket.gwas.arn}/reference/bias/*",
+      "${module.genomics_bucket.arn}/studies/*",
+      "${module.genomics_bucket.arn}/reference/vep/*",
+      "${module.genomics_bucket.arn}/reference/bias/*",
     ]
   }
   statement {
     actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.gwas.arn]
+    resources = [module.genomics_bucket.arn]
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
@@ -93,9 +85,9 @@ resource "aws_ecs_task_definition" "bias" {
 
   container_definitions = jsonencode([{
     name        = "bias"
-    image       = "${aws_ecr_repository.bias.repository_url}:${local.bias_image_tag}"
+    image       = "${module.ecr_bias.repository_url}:${local.bias_image_tag}"
     essential   = true
-    environment = [{ name = "BIAS_BUCKET", value = aws_s3_bucket.gwas.id }]
+    environment = [{ name = "BIAS_BUCKET", value = module.genomics_bucket.id }]
     logConfiguration = {
       logDriver = "awslogs"
       options = {

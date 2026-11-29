@@ -4,7 +4,7 @@ output "web_url" {
 }
 
 output "ecr_repository_url" {
-  value = aws_ecr_repository.app.repository_url
+  value = module.ecr_app.repository_url
 }
 
 output "cluster" {
@@ -33,11 +33,11 @@ output "app_security_group_id" {
 }
 
 output "gwas_bucket" {
-  value = aws_s3_bucket.gwas.id
+  value = module.genomics_bucket.id
 }
 
 output "gwas_repository" {
-  value = aws_ecr_repository.gwas.name
+  value = module.ecr_gwas.name
 }
 
 output "gwas_image_tag" {
@@ -53,11 +53,11 @@ output "gwas_task_definition" {
 }
 
 output "exomiser_repository" {
-  value = aws_ecr_repository.exomiser.name
+  value = module.ecr_exomiser.name
 }
 
 output "exomiser_repository_url" {
-  value = aws_ecr_repository.exomiser.repository_url
+  value = module.ecr_exomiser.repository_url
 }
 
 output "exomiser_image_tag" {
@@ -73,11 +73,11 @@ output "app_codebuild_project" {
 }
 
 output "bias_repository" {
-  value = aws_ecr_repository.bias.name
+  value = module.ecr_bias.name
 }
 
 output "bias_repository_url" {
-  value = aws_ecr_repository.bias.repository_url
+  value = module.ecr_bias.repository_url
 }
 
 output "bias_image_tag" {
@@ -89,11 +89,11 @@ output "bias_task_definition" {
 }
 
 output "synth_repository" {
-  value = aws_ecr_repository.synth.name
+  value = module.ecr_synth.name
 }
 
 output "synth_repository_url" {
-  value = aws_ecr_repository.synth.repository_url
+  value = module.ecr_synth.repository_url
 }
 
 output "synth_image_tag" {
@@ -105,11 +105,11 @@ output "synth_task_definition" {
 }
 
 output "lirical_repository" {
-  value = aws_ecr_repository.lirical.name
+  value = module.ecr_lirical.name
 }
 
 output "lirical_repository_url" {
-  value = aws_ecr_repository.lirical.repository_url
+  value = module.ecr_lirical.repository_url
 }
 
 output "lirical_image_tag" {

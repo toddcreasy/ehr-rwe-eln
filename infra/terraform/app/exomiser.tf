@@ -13,29 +13,21 @@ locals {
   exomiser_image_tag = substr(sha256(join("", [for f in local.exomiser_files : filesha256("${path.module}/../../../docker/${f}")])), 0, 12)
 }
 
-resource "aws_ecr_repository" "exomiser" {
-  name                 = "${local.name}-exomiser"
-  image_tag_mutability = "IMMUTABLE"
+module "ecr_exomiser" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/ecr-repo?ref=modules-v1.0.0"
 
-  image_scanning_configuration {
-    scan_on_push = true
-  }
+  name        = "${local.name}-exomiser"
+  keep_images = 5
 }
 
-resource "aws_ecr_lifecycle_policy" "exomiser" {
-  repository = aws_ecr_repository.exomiser.name
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "keep the 5 newest images"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 5
-      }
-      action = { type = "expire" }
-    }]
-  })
+moved {
+  from = aws_ecr_repository.exomiser
+  to   = module.ecr_exomiser.aws_ecr_repository.this
+}
+
+moved {
+  from = aws_ecr_lifecycle_policy.exomiser
+  to   = module.ecr_exomiser.aws_ecr_lifecycle_policy.this
 }
 
 # The task: reads and writes the bucket's studies/ and reference/exomiser/ prefixes, nothing else.
@@ -49,8 +41,8 @@ data "aws_iam_policy_document" "exomiser" {
   statement {
     actions = ["s3:GetObject", "s3:PutObject"]
     resources = [
-      "${aws_s3_bucket.gwas.arn}/studies/*",
-      "${aws_s3_bucket.gwas.arn}/reference/exomiser/*",
+      "${module.genomics_bucket.arn}/studies/*",
+      "${module.genomics_bucket.arn}/reference/exomiser/*",
     ]
   }
 }
@@ -82,10 +74,10 @@ resource "aws_ecs_task_definition" "exomiser" {
 
   container_definitions = jsonencode([{
     name      = "exomiser"
-    image     = "${aws_ecr_repository.exomiser.repository_url}:${local.exomiser_image_tag}"
+    image     = "${module.ecr_exomiser.repository_url}:${local.exomiser_image_tag}"
     essential = true
     environment = [
-      { name = "EXOMISER_BUCKET", value = aws_s3_bucket.gwas.id },
+      { name = "EXOMISER_BUCKET", value = module.genomics_bucket.id },
       { name = "EXOMISER_HEAP_GB", value = "12" },
     ]
     logConfiguration = {
