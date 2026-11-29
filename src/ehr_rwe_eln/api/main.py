@@ -6,6 +6,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
 from ehr_rwe_eln.agents.app import AgentRequest, invoke
+from ehr_rwe_eln.agents.workbench import SYSTEM_PROMPT
 from ehr_rwe_eln.api import curation, dq, eln, synth, tte
 from ehr_rwe_eln.api.limits import (
     ADDRESS_LIMIT_MESSAGE,
@@ -17,6 +18,7 @@ from ehr_rwe_eln.api.limits import (
     within_address_limit,
 )
 from ehr_rwe_eln.api.log_config import configure_logging
+from ehr_rwe_eln.audit import clear_old_public_inputs, record_run
 from ehr_rwe_eln.config import DB_CONNECT_TIMEOUT_S, Settings
 
 settings = Settings()
@@ -114,8 +116,31 @@ def agent(request: AgentRequest, http_request: Request) -> dict:
         log.info("agent daily limit", extra={"fields": {"tokens_today": used}})
         raise HTTPException(status_code=429, detail=DAILY_LIMIT_MESSAGE)
     result = invoke(request)
+    tool_calls = result.pop("tool_calls")
+    # The spend record commits on its own first: the model has run and its tokens are spent, so
+    # a failed audit write must not undo it (the daily limit counts from it).
     with connect() as con:
         record_call(con, result["usage"]["total_tokens"])
+    try:
+        with connect() as con:
+            record_run(
+                con,
+                agent="workbench",
+                source="public" if settings.public_demo else "local",
+                model=result["usage"]["model"],
+                system_prompt=SYSTEM_PROMPT,
+                input={"prompt": request.prompt},
+                output=result["output"],
+                usage=result["usage"],
+                tool_calls=tool_calls,
+                guardrail=result["usage"].get("guardrail"),
+                error=None if result["output"] is not None else "no final reply",
+            )
+            clear_old_public_inputs(con)
+    except psycopg.Error:
+        # No audit row for this run (a prompt jsonb rejects, or migration 023 not applied yet).
+        # The reply was already paid for, so it still goes out.
+        log.exception("audit write failed", extra={"fields": {}})
     if result["output"] is None:
         log.warning("agent incomplete", extra={"fields": result["usage"]})
         raise HTTPException(status_code=502, detail=AGENT_INCOMPLETE_MESSAGE)

@@ -21,8 +21,9 @@ from pathlib import Path
 import anthropic
 
 from ehr_rwe_eln.agents.config import AgentSettings, claude_client
+from ehr_rwe_eln.audit import record_run
 from ehr_rwe_eln.config import DatabaseSettings
-from ehr_rwe_eln.eln.extract import ExtractionFailed, extract
+from ehr_rwe_eln.eln.extract import SYSTEM_PROMPT, ExtractionFailed, extract
 from ehr_rwe_eln.eln.models import Extraction
 from ehr_rwe_eln.eln.score import Score, add
 from ehr_rwe_eln.eln.store import (
@@ -60,11 +61,12 @@ def main() -> None:
     )
     con.commit()
 
-    def run(entry_id: str, body: str) -> tuple[str, Extraction | None, str | None]:
+    def run(entry_id: str, body: str) -> tuple[str, str, Extraction | None, dict, str | None]:
         try:
-            return entry_id, extract(body, client, model), None
+            extraction, usage = extract(body, client, model)
+            return entry_id, body, extraction, usage, None
         except (ExtractionFailed, anthropic.APIError) as exc:
-            return entry_id, None, str(exc)[:500]
+            return entry_id, body, None, {}, str(exc)[:500]
 
     todo = pending(con)
     if not todo:
@@ -73,9 +75,20 @@ def main() -> None:
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = [pool.submit(run, entry_id, body) for entry_id, body in todo.items()]
         for done, future in enumerate(as_completed(futures), 1):
-            entry_id, extraction, error = future.result()
+            entry_id, body, extraction, usage, error = future.result()
             failed += error is not None
             save_extraction(con, entry_id, model, None, extraction, error)
+            record_run(
+                con,
+                agent="eln_extract",
+                source="local",
+                model=model,
+                system_prompt=SYSTEM_PROMPT,
+                input={"entry_id": entry_id, "body": body},
+                output=extraction.model_dump(mode="json") if extraction else None,
+                usage=usage,
+                error=error,
+            )
             con.commit()
             if done % 25 == 0 or done == len(futures):
                 print(f"  {done} of {len(futures)} extracted, {failed} failed", flush=True)

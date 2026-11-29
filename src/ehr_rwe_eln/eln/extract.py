@@ -43,7 +43,8 @@ class ExtractionFailed(Exception):
 
 def extract(
     body: str, client: anthropic.AnthropicBedrock | None = None, model: str | None = None
-) -> Extraction:
+) -> tuple[Extraction, dict]:
+    """The entry's extraction, and the token usage."""
     response = (client or claude_client()).messages.parse(
         model=model or AgentSettings().model,
         max_tokens=8192,
@@ -55,4 +56,10 @@ def extract(
     )
     if response.stop_reason != "end_turn" or response.parsed_output is None:
         raise ExtractionFailed(f"no extraction: stop_reason {response.stop_reason}")
-    return response.parsed_output
+    usage = response.usage
+    return response.parsed_output, {
+        "input": usage.input_tokens,
+        "output": usage.output_tokens,
+        "cache_read": usage.cache_read_input_tokens or 0,
+        "cache_write": usage.cache_creation_input_tokens or 0,
+    }

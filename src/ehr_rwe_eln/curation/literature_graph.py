@@ -35,6 +35,8 @@ from langgraph.types import interrupt
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from ehr_rwe_eln.agents.config import AgentSettings
+from ehr_rwe_eln.audit import record_run
 from ehr_rwe_eln.config import DatabaseSettings
 from ehr_rwe_eln.curation import literature
 from ehr_rwe_eln.curation.literature import Proposals
@@ -50,6 +52,7 @@ class State(TypedDict, total=False):
     passages: list[dict]  # what Claude was sent, kept so the curator judges the same text
     claims: list[dict]  # Claude's proposals, before verification
     usage: dict
+    audit_run_id: int  # the propose call's row in audit.run
     verified: list[dict]
     rejected: list[dict]
     proposal_ids: list[int]
@@ -102,8 +105,20 @@ def propose(state: State, runtime: Runtime[Deps]) -> dict:
     text = literature.prompt(
         state["gene"], state.get("hgvsc"), state.get("hgvsp"), state["passages"]
     )
-    proposals, usage = literature.propose(text, deps.client, deps.model)
-    return {"claims": proposals.model_dump()["claims"], "usage": usage}
+    model = deps.model or AgentSettings().model
+    proposals, usage = literature.propose(text, deps.client, model)
+    claims = proposals.model_dump(mode="json")
+    audit_run_id = record_run(
+        deps.con,
+        agent="literature_propose",
+        source="local",
+        model=model,
+        system_prompt=literature.SYSTEM_PROMPT,
+        input={"run_id": state["run_id"], "variant_id": state["variant_id"], "prompt": text},
+        output=claims,
+        usage=usage,
+    )
+    return {"claims": claims["claims"], "usage": usage, "audit_run_id": audit_run_id}
 
 
 def verify(state: State) -> dict:
@@ -120,8 +135,8 @@ def store(state: State, runtime: Runtime[Deps]) -> dict:
     ids = [
         runtime.context.con.execute(
             "INSERT INTO curation.proposal (run_id, variant_id, gene, criterion, strength,"
-            " pmid, quote, rationale, verified, rejected_why)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING proposal_id",
+            " pmid, quote, rationale, verified, rejected_why, audit_run_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING proposal_id",
             [
                 state["run_id"],
                 state["variant_id"],
@@ -133,6 +148,7 @@ def store(state: State, runtime: Runtime[Deps]) -> dict:
                 c["rationale"],
                 ok,
                 c.get("why"),
+                state.get("audit_run_id"),
             ],
         ).fetchone()[0]
         for c, ok in claims
