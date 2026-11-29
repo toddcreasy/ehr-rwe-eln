@@ -284,6 +284,10 @@ NIST's security requirements for protecting controlled unclassified information 
 
 Institutional review board: the committee that reviews research involving people. Synthetic data needs none.
 
+### 21 CFR Part 11
+
+Part 11 of Title 21 of the US Code of Federal Regulations (CFR): the FDA's rule for electronic records and electronic signatures in regulated work. It asks for secure, computer-generated, time-stamped audit trails of who created or changed a record, and for signatures tied to one person. The audit trail here follows its shape for model runs, but names are typed rather than signed in, so it is not compliant. [21 CFR Part 11](https://www.ecfr.gov/current/title-21/chapter-I/subchapter-A/part-11)
+
 ## Genomics
 
 ### GWAS

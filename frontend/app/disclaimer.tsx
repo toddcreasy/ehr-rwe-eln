@@ -13,6 +13,10 @@ export default function Disclaimer() {
             Apache 2.0 license
           </a>
           <Dot />
+          <a href="/audit/" className="text-accent hover:underline">
+            Audit trail
+          </a>
+          <Dot />
           <a href="https://github.com/toddcreasy/ehr-rwe-eln" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
             Source on GitHub
           </a>

@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ehr_rwe_eln.agents.app import AgentRequest, invoke
 from ehr_rwe_eln.agents.workbench import SYSTEM_PROMPT
-from ehr_rwe_eln.api import curation, dq, eln, synth, tte
+from ehr_rwe_eln.api import audit, curation, dq, eln, synth, tte
 from ehr_rwe_eln.api.limits import (
     ADDRESS_LIMIT_MESSAGE,
     DAILY_LIMIT_MESSAGE,
@@ -154,6 +154,7 @@ api.include_router(tte.router)
 api.include_router(eln.router)
 api.include_router(synth.router)
 api.include_router(curation.router)
+api.include_router(audit.router)
 app.include_router(api)
 # Mounted last so it never shadows /api. html=True serves index.html for /.
 app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True, check_dir=False))
