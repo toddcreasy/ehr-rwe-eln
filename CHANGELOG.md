@@ -4,6 +4,15 @@ What changed in each release of RWE Workbench, newest first. A release is a `vX.
 
 ## Unreleased
 
+### Added
+
+- An "Ask the data" box on the home page: ask Claude about the synthetic population and see what it looked up for each answer, within the same daily and hourly limits as the API.
+
+### Changed
+
+- The agent answers with the concept a question names, not a related one with more people, and calls "X due to Y" concepts complications rather than broader ones. A golden-set case checks type 2 diabetes (1,718 people), which used to come back as its complications (3,813).
+- `/api/agent` returns the run's tool calls with its answer.
+
 ## v0.3.0 (2026-11-29)
 
 An audit trail for every model run, and a budget that counts spend.

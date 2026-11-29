@@ -116,7 +116,9 @@ def agent(request: AgentRequest, http_request: Request) -> dict:
         log.info("agent daily limit", extra={"fields": {"tokens_today": used}})
         raise HTTPException(status_code=429, detail=DAILY_LIMIT_MESSAGE)
     result = invoke(request)
-    tool_calls = result.pop("tool_calls")
+    # The caller sees its own run's tool calls (searches and concept IDs), so an answer can be
+    # checked against what the agent looked up.
+    tool_calls = result["tool_calls"]
     # The spend record commits on its own first: the model has run and its tokens are spent, so
     # a failed audit write must not undo it (the daily limit counts from it).
     with connect() as con:

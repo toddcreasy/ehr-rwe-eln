@@ -72,7 +72,11 @@ def test_agent_reply_and_token_count_survive_a_failed_audit_write(app_with_limit
 
 def test_agent_records_each_call_in_the_audit_trail(app_with_limit, pg):
     client = app_with_limit(1_000_000)
-    assert client.post("/api/agent", json={"prompt": "How many?"}).status_code == 200
+    response = client.post("/api/agent", json={"prompt": "How many?"})
+    assert response.status_code == 200
+    assert response.json()["tool_calls"] == [
+        {"name": "omop_concept_count", "input": {"concept_id": 1}}
+    ]
     row = pg.execute(
         "SELECT agent, source, model, input, tool_calls FROM audit.run ORDER BY run_id DESC LIMIT 1"
     ).fetchone()
