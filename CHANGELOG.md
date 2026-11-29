@@ -4,6 +4,14 @@ What changed in each release of RWE Workbench, newest first. A release is a `vX.
 
 ## Unreleased
 
+## v0.3.0 (2026-11-29)
+
+An audit trail for every model run, and a budget that counts spend.
+
+### Added
+
+- Every model run (the agent, ELN extraction, and literature proposals) is recorded in an append-only, hash-chained audit table: model, prompt version, input, tool calls, output, guardrail result, and tokens. `scripts/check_audit_chain.py` finds an edited or removed row. Each literature proposal points at the run that made it, so a curator decision traces back to its model call. Public prompts are cleared after 30 days. Shaped like FDA 21 CFR Part 11, not compliant: curator names are typed, with no sign-in (#88).
+
 ### Fixed
 
 - The monthly budget now counts spend. Its tag filter was the literal string `user:project${local.name}`, which matched no resource, so it tracked $0 and never alerted.
