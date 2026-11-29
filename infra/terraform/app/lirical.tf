@@ -11,29 +11,21 @@ locals {
   lirical_image_tag = substr(sha256(join("", [for f in local.lirical_files : filesha256("${path.module}/../../../docker/${f}")])), 0, 12)
 }
 
-resource "aws_ecr_repository" "lirical" {
-  name                 = "${local.name}-lirical"
-  image_tag_mutability = "IMMUTABLE"
+module "ecr_lirical" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/ecr-repo?ref=modules-v1.0.0"
 
-  image_scanning_configuration {
-    scan_on_push = true
-  }
+  name        = "${local.name}-lirical"
+  keep_images = 5
 }
 
-resource "aws_ecr_lifecycle_policy" "lirical" {
-  repository = aws_ecr_repository.lirical.name
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "keep the 5 newest images"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 5
-      }
-      action = { type = "expire" }
-    }]
-  })
+moved {
+  from = aws_ecr_repository.lirical
+  to   = module.ecr_lirical.aws_ecr_repository.this
+}
+
+moved {
+  from = aws_ecr_lifecycle_policy.lirical
+  to   = module.ecr_lirical.aws_ecr_lifecycle_policy.this
 }
 
 # The task: reads and writes the bucket's studies/ prefix, nothing else.
@@ -45,7 +37,7 @@ resource "aws_iam_role" "lirical" {
 data "aws_iam_policy_document" "lirical" {
   statement {
     actions   = ["s3:GetObject", "s3:PutObject"]
-    resources = ["${aws_s3_bucket.gwas.arn}/studies/*"]
+    resources = ["${module.genomics_bucket.arn}/studies/*"]
   }
 }
 
@@ -72,10 +64,10 @@ resource "aws_ecs_task_definition" "lirical" {
 
   container_definitions = jsonencode([{
     name      = "lirical"
-    image     = "${aws_ecr_repository.lirical.repository_url}:${local.lirical_image_tag}"
+    image     = "${module.ecr_lirical.repository_url}:${local.lirical_image_tag}"
     essential = true
     environment = [
-      { name = "LIRICAL_BUCKET", value = aws_s3_bucket.gwas.id },
+      { name = "LIRICAL_BUCKET", value = module.genomics_bucket.id },
       { name = "LIRICAL_WORKERS", value = "4" },
       { name = "LIRICAL_HEAP_GB", value = "3" },
     ]

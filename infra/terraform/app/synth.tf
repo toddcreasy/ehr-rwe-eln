@@ -13,29 +13,21 @@ locals {
   synth_image_tag = substr(sha256(join("", [for f in local.synth_files : filesha256("${path.module}/../../../${f}")])), 0, 12)
 }
 
-resource "aws_ecr_repository" "synth" {
-  name                 = "${local.name}-synth"
-  image_tag_mutability = "IMMUTABLE"
+module "ecr_synth" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/ecr-repo?ref=modules-v1.0.0"
 
-  image_scanning_configuration {
-    scan_on_push = true
-  }
+  name        = "${local.name}-synth"
+  keep_images = 5
 }
 
-resource "aws_ecr_lifecycle_policy" "synth" {
-  repository = aws_ecr_repository.synth.name
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "keep the 5 newest images"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 5
-      }
-      action = { type = "expire" }
-    }]
-  })
+moved {
+  from = aws_ecr_repository.synth
+  to   = module.ecr_synth.aws_ecr_repository.this
+}
+
+moved {
+  from = aws_ecr_lifecycle_policy.synth
+  to   = module.ecr_synth.aws_ecr_lifecycle_policy.this
 }
 
 # The task's role: what the monitor may do (the Redshift Data API as itself, the catalog, Lake
@@ -59,7 +51,7 @@ resource "aws_iam_role_policy" "synth_aurora" {
 data "aws_iam_policy_document" "synth_source" {
   statement {
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.gwas.arn}/build/source-*"]
+    resources = ["${module.genomics_bucket.arn}/build/source-*"]
   }
 }
 
@@ -116,10 +108,10 @@ resource "aws_ecs_task_definition" "synth" {
 
   container_definitions = jsonencode([{
     name      = "synth"
-    image     = "${aws_ecr_repository.synth.repository_url}:${local.synth_image_tag}"
+    image     = "${module.ecr_synth.repository_url}:${local.synth_image_tag}"
     essential = true
     environment = [
-      for k, v in merge(local.database_env, local.lake_env, { SYNTH_BUCKET = aws_s3_bucket.gwas.id }) :
+      for k, v in merge(local.database_env, local.lake_env, { SYNTH_BUCKET = module.genomics_bucket.id }) :
       { name = k, value = v }
     ]
     logConfiguration = {

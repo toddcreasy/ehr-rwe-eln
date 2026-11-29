@@ -13,39 +13,42 @@ locals {
 
 # Study files in (studies/<id>/input/), results out (studies/<id>/output/), the images' build
 # contexts (build/), and Exomiser's data bundle (reference/exomiser/<release>/, exomiser.tf).
-# Synthetic data and public reference data only; private, TLS only. Studies and build contexts
-# expire after 30 days; the reference data stays until a release is replaced.
-resource "aws_s3_bucket" "gwas" {
-  bucket = "${local.name}-genomics-${local.account_id}"
+# Synthetic data and public reference data only; private and TLS only (the shared private-bucket
+# module). Studies and build contexts expire after 30 days; the reference data stays until a
+# release is replaced.
+module "genomics_bucket" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/private-bucket?ref=modules-v1.0.0"
+
+  name = "${local.name}-genomics-${local.account_id}"
 }
 
-resource "aws_s3_bucket_public_access_block" "gwas" {
-  bucket                  = aws_s3_bucket.gwas.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+moved {
+  from = aws_s3_bucket.gwas
+  to   = module.genomics_bucket.aws_s3_bucket.this
 }
 
-resource "aws_s3_bucket_ownership_controls" "gwas" {
-  bucket = aws_s3_bucket.gwas.id
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
+moved {
+  from = aws_s3_bucket_public_access_block.gwas
+  to   = module.genomics_bucket.aws_s3_bucket_public_access_block.this
 }
 
-# trivy:ignore:AWS-0132 SSE-S3 rather than a customer managed key ($1/month); synthetic and public reference data, private, TLS only.
-resource "aws_s3_bucket_server_side_encryption_configuration" "gwas" {
-  bucket = aws_s3_bucket.gwas.id
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
+moved {
+  from = aws_s3_bucket_ownership_controls.gwas
+  to   = module.genomics_bucket.aws_s3_bucket_ownership_controls.this
+}
+
+moved {
+  from = aws_s3_bucket_server_side_encryption_configuration.gwas
+  to   = module.genomics_bucket.aws_s3_bucket_server_side_encryption_configuration.this
+}
+
+moved {
+  from = aws_s3_bucket_policy.gwas
+  to   = module.genomics_bucket.aws_s3_bucket_policy.this
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "gwas" {
-  bucket = aws_s3_bucket.gwas.id
+  bucket = module.genomics_bucket.id
   dynamic "rule" {
     for_each = ["studies/", "build/"]
     content {
@@ -61,52 +64,21 @@ resource "aws_s3_bucket_lifecycle_configuration" "gwas" {
   }
 }
 
-data "aws_iam_policy_document" "gwas_bucket" {
-  statement {
-    sid       = "TLSOnly"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.gwas.arn, "${aws_s3_bucket.gwas.arn}/*"]
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
+module "ecr_gwas" {
+  source = "git::https://github.com/toddcreasy/project-template.git//modules/ecr-repo?ref=modules-v1.0.0"
+
+  name        = "${local.name}-gwas"
+  keep_images = 5
 }
 
-resource "aws_s3_bucket_policy" "gwas" {
-  bucket = aws_s3_bucket.gwas.id
-  policy = data.aws_iam_policy_document.gwas_bucket.json
+moved {
+  from = aws_ecr_repository.gwas
+  to   = module.ecr_gwas.aws_ecr_repository.this
 }
 
-resource "aws_ecr_repository" "gwas" {
-  name                 = "${local.name}-gwas"
-  image_tag_mutability = "IMMUTABLE"
-
-  image_scanning_configuration {
-    scan_on_push = true
-  }
-}
-
-resource "aws_ecr_lifecycle_policy" "gwas" {
-  repository = aws_ecr_repository.gwas.name
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "keep the 5 newest images"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 5
-      }
-      action = { type = "expire" }
-    }]
-  })
+moved {
+  from = aws_ecr_lifecycle_policy.gwas
+  to   = module.ecr_gwas.aws_ecr_lifecycle_policy.this
 }
 
 # CodeBuild: builds an image from a zip under build/ on an x86 host and pushes it. By default the
@@ -145,11 +117,11 @@ data "aws_iam_policy_document" "gwas_build" {
   }
   statement {
     actions   = ["s3:GetObject", "s3:GetObjectVersion"]
-    resources = ["${aws_s3_bucket.gwas.arn}/build/*"]
+    resources = ["${module.genomics_bucket.arn}/build/*"]
   }
   statement {
     actions   = ["s3:GetBucketAcl", "s3:GetBucketLocation"]
-    resources = [aws_s3_bucket.gwas.arn]
+    resources = [module.genomics_bucket.arn]
   }
   # GetAuthorizationToken has no resource-level permissions; the push is limited to this repository.
   statement {
@@ -165,7 +137,7 @@ data "aws_iam_policy_document" "gwas_build" {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    resources = [aws_ecr_repository.gwas.arn, aws_ecr_repository.exomiser.arn, aws_ecr_repository.bias.arn, aws_ecr_repository.synth.arn, aws_ecr_repository.lirical.arn]
+    resources = [module.ecr_gwas.arn, module.ecr_exomiser.arn, module.ecr_bias.arn, module.ecr_synth.arn, module.ecr_lirical.arn]
   }
 }
 
@@ -181,7 +153,7 @@ resource "aws_codebuild_project" "gwas" {
 
   source {
     type     = "S3"
-    location = "${aws_s3_bucket.gwas.id}/build/gwas-${local.gwas_image_tag}.zip"
+    location = "${module.genomics_bucket.id}/build/gwas-${local.gwas_image_tag}.zip"
     buildspec = yamlencode({
       version = "0.2"
       phases = {
@@ -214,7 +186,7 @@ resource "aws_codebuild_project" "gwas" {
     }
     environment_variable {
       name  = "REPOSITORY"
-      value = aws_ecr_repository.gwas.repository_url
+      value = module.ecr_gwas.repository_url
     }
     environment_variable {
       name  = "TAG"
@@ -238,7 +210,7 @@ resource "aws_iam_role" "gwas" {
 data "aws_iam_policy_document" "gwas" {
   statement {
     actions   = ["s3:GetObject", "s3:PutObject"]
-    resources = ["${aws_s3_bucket.gwas.arn}/studies/*"]
+    resources = ["${module.genomics_bucket.arn}/studies/*"]
   }
 }
 
@@ -263,9 +235,9 @@ resource "aws_ecs_task_definition" "gwas" {
 
   container_definitions = jsonencode([{
     name        = "gwas"
-    image       = "${aws_ecr_repository.gwas.repository_url}:${local.gwas_image_tag}"
+    image       = "${module.ecr_gwas.repository_url}:${local.gwas_image_tag}"
     essential   = true
-    environment = [{ name = "GWAS_BUCKET", value = aws_s3_bucket.gwas.id }]
+    environment = [{ name = "GWAS_BUCKET", value = module.genomics_bucket.id }]
     logConfiguration = {
       logDriver = "awslogs"
       options = {

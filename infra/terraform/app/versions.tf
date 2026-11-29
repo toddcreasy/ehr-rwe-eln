@@ -54,7 +54,7 @@ locals {
   account_id = data.aws_caller_identity.current.account_id
   region     = data.aws_region.current.region
   foundation = data.terraform_remote_state.foundation.outputs
-  image      = "${aws_ecr_repository.app.repository_url}:${var.image_tag}"
+  image      = "${module.ecr_app.repository_url}:${var.image_tag}"
 
   # Settings every container gets; see .env.example for what each means.
   database_env = {
