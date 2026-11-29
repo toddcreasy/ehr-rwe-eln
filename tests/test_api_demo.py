@@ -1,6 +1,7 @@
 import contextlib
 import importlib
 
+import psycopg
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
@@ -55,6 +56,18 @@ def test_agent_records_tokens_and_stops_at_the_daily_limit(app_with_limit):
     assert "resets at midnight" in refused.json()["detail"]
     usage = client.get("/api/usage").json()
     assert (usage["limit"], usage["used"], usage["remaining"]) == (300, 375, 0)
+
+
+def test_agent_reply_and_token_count_survive_a_failed_audit_write(app_with_limit, monkeypatch):
+    client = app_with_limit(1_000_000)
+    main = importlib.import_module("ehr_rwe_eln.api.main")
+
+    def refuse(*args, **kwargs):
+        raise psycopg.errors.UndefinedTable("audit.run")
+
+    monkeypatch.setattr(main, "record_run", refuse)
+    assert client.post("/api/agent", json={"prompt": "hi"}).status_code == 200
+    assert client.get("/api/usage").json()["used"] == 125
 
 
 def test_agent_records_each_call_in_the_audit_trail(app_with_limit, pg):
