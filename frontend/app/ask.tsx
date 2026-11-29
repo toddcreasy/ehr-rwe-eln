@@ -95,9 +95,13 @@ export default function Ask({ className = "" }: { className?: string }) {
   }, []);
   useEffect(loadUsage, [loadUsage]);
 
+  // Today's allowance is gone: nothing is sent, whichever way the question was asked, since the
+  // server would refuse it and still count it against the visitor's hourly questions.
+  const out = usage !== null && usage.remaining <= 0;
+
   async function ask(text: string) {
     const prompt = text.trim();
-    if (!prompt || busy) return;
+    if (!prompt || busy || out) return;
     setBusy(true);
     setError("");
     setAnswer(null);
@@ -128,8 +132,6 @@ export default function Ask({ className = "" }: { className?: string }) {
     ask(question);
   }
 
-  const out = usage !== null && usage.remaining <= 0;
-
   return (
     <section data-help aria-labelledby="ask-heading" className={`rounded-2xl border border-line bg-card p-6 ${className}`}>
       <h2 id="ask-heading" className="flex items-center gap-2 font-serif text-2xl font-semibold">
@@ -149,12 +151,15 @@ export default function Ask({ className = "" }: { className?: string }) {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            // Enter while an input method (Japanese, Chinese, Korean) is composing picks a word;
+            // it doesn't send.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               ask(question);
             }
           }}
           maxLength={MAX_LENGTH}
+          disabled={out}
           rows={3}
           placeholder="How many people were prescribed metformin?"
           className="w-full resize-y rounded-xl border border-line bg-transparent px-4 py-3 text-foreground placeholder:text-muted focus:border-accent focus:outline-none"
