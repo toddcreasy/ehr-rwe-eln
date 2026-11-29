@@ -18,7 +18,7 @@ from ehr_rwe_eln.config import DB_CONNECT_TIMEOUT_S, DatabaseSettings
 router = APIRouter(prefix="/audit")
 
 # The chain check hashes every row, so its cost grows with the table and the route is public. One
-# check per process per CHAIN_TTL_S bounds that cost whatever the request rate. The counts stay live.
+# check per process per CHAIN_TTL_S bounds that cost whatever the request rate. Counts stay live.
 CHAIN_TTL_S = 300
 _chain_lock = threading.Lock()
 _chain_cache: dict = {"at": None, "broken": None}
