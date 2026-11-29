@@ -120,6 +120,12 @@ def test_a_run_stores_verified_and_rejected_claims_then_waits_for_each_decision(
         [run_id],
     ).fetchall()
     assert stored == [("PS3", True), ("PS4", False)]
+    linked = pg.execute(
+        "SELECT DISTINCT a.agent FROM curation.proposal p"
+        " JOIN audit.run a ON a.run_id = p.audit_run_id WHERE p.run_id = %s",
+        [run_id],
+    ).fetchall()
+    assert linked == [("literature_propose",)]
 
     for cls in ("Uncertain significance", "Likely pathogenic"):
         state = graph.invoke(Command(resume=decision(rules_run, cls)), cfg, context=deps)

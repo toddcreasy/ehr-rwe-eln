@@ -47,7 +47,7 @@ def test_extraction_precision_and_recall(seed, hard, adversarial):
     }
     score, by_trap = Score(), defaultdict(Score)
     for entry in generate_entries(windows, ENTRIES, seed=seed, hard=hard, adversarial=adversarial):
-        got = extract(entry.body)
+        got, _ = extract(entry.body)
         add(score, entry.entry_id, got, entry.truth)
         for trap in entry.traps:
             add(by_trap[trap], entry.entry_id, got, entry.truth)

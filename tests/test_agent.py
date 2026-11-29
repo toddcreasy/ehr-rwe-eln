@@ -18,7 +18,10 @@ def response(content, parsed_output=None, **usage):
 def test_invoke_returns_typed_reply_and_tools_called(monkeypatch):
     reply = AgentReply(reply="8,612 people have essential hypertension.")
     responses = [
-        response([SimpleNamespace(type="tool_use", name="omop_concept_search")], input_tokens=10),
+        response(
+            [SimpleNamespace(type="tool_use", name="omop_concept_search", input={"q": "htn"})],
+            input_tokens=10,
+        ),
         response([SimpleNamespace(type="text")], reply, input_tokens=5, cache_read_input_tokens=3),
     ]
     monkeypatch.setattr(app, "run_agent", lambda *args: responses)
@@ -27,6 +30,7 @@ def test_invoke_returns_typed_reply_and_tools_called(monkeypatch):
 
     assert result["output"]["reply"] == "8,612 people have essential hypertension."
     assert result["usage"]["tools_called"] == ["omop_concept_search"]
+    assert result["tool_calls"] == [{"name": "omop_concept_search", "input": {"q": "htn"}}]
     assert result["usage"]["input_tokens"] == 15
     assert result["usage"]["cache_read"] == 3
     assert result["usage"]["model_calls"] == 2
@@ -34,7 +38,7 @@ def test_invoke_returns_typed_reply_and_tools_called(monkeypatch):
 
 
 def test_invoke_returns_no_output_when_the_call_cap_cuts_the_run(monkeypatch):
-    tool_call = [SimpleNamespace(type="tool_use", name="omop_concept_search")]
+    tool_call = [SimpleNamespace(type="tool_use", name="omop_concept_search", input={})]
     responses = [response(tool_call, input_tokens=10) for _ in range(workbench.MAX_MODEL_CALLS)]
     monkeypatch.setattr(app, "run_agent", lambda *args: responses)
 

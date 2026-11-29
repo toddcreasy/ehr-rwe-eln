@@ -42,6 +42,16 @@ def usage(model_id: str, responses: list) -> dict:
     return fields
 
 
+def tool_calls(responses: list) -> list[dict]:
+    """Each tool the model called and what it passed, for the audit trail."""
+    return [
+        {"name": block.name, "input": block.input}
+        for response in responses
+        for block in response.content
+        if block.type == "tool_use"
+    ]
+
+
 def invoke(request: AgentRequest) -> dict:
     model_id = settings.model
     if settings.guardrail_id:
@@ -49,7 +59,7 @@ def invoke(request: AgentRequest) -> dict:
         if refusal is not None:
             fields = usage(model_id, []) | {"guardrail": "input_blocked"}
             log.info("agent run", extra={"fields": fields})
-            return {"output": {"reply": refusal}, "usage": fields}
+            return {"output": {"reply": refusal}, "usage": fields, "tool_calls": []}
     try:
         responses = run_agent(model_id, request.prompt)
     except ValidationError:
@@ -61,10 +71,14 @@ def invoke(request: AgentRequest) -> dict:
         # prompts stop at guardrail_check, before the model.
         fields = usage(model_id, []) | {"guardrail": "output_blocked"}
         log.warning("agent run", extra={"fields": fields})
-        return {"output": {"reply": BLOCKED_OUTPUT_REPLY}, "usage": fields}
+        return {"output": {"reply": BLOCKED_OUTPUT_REPLY}, "usage": fields, "tool_calls": []}
 
     fields = usage(model_id, responses)
     log.info("agent run", extra={"fields": fields})
     # None when the run hit MAX_MODEL_CALLS before a final reply; the tokens still count.
     parsed = responses[-1].parsed_output
-    return {"output": parsed.model_dump() if parsed else None, "usage": fields}
+    return {
+        "output": parsed.model_dump(mode="json") if parsed else None,
+        "usage": fields,
+        "tool_calls": tool_calls(responses),
+    }

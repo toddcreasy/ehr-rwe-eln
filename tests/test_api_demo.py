@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from ehr_rwe_eln.api import limits
 
 USAGE = {
+    "model": "test-model",
     "input_tokens": 100,
     "output_tokens": 20,
     "cache_read": 5,
@@ -29,7 +30,13 @@ def app_with_limit(pg, dq_schema, monkeypatch):
         main = importlib.reload(importlib.import_module("ehr_rwe_eln.api.main"))
         monkeypatch.setattr(main, "connect", lambda: contextlib.nullcontext(pg))
         monkeypatch.setattr(
-            main, "invoke", lambda request: {"output": {} if complete else None, "usage": USAGE}
+            main,
+            "invoke",
+            lambda request: {
+                "output": {} if complete else None,
+                "usage": USAGE,
+                "tool_calls": [{"name": "omop_concept_count", "input": {"concept_id": 1}}],
+            },
         )
         limits._calls.clear()
         return TestClient(main.app)
@@ -48,6 +55,21 @@ def test_agent_records_tokens_and_stops_at_the_daily_limit(app_with_limit):
     assert "resets at midnight" in refused.json()["detail"]
     usage = client.get("/api/usage").json()
     assert (usage["limit"], usage["used"], usage["remaining"]) == (300, 375, 0)
+
+
+def test_agent_records_each_call_in_the_audit_trail(app_with_limit, pg):
+    client = app_with_limit(1_000_000)
+    assert client.post("/api/agent", json={"prompt": "How many?"}).status_code == 200
+    row = pg.execute(
+        "SELECT agent, source, model, input, tool_calls FROM audit.run ORDER BY run_id DESC LIMIT 1"
+    ).fetchone()
+    assert row == (
+        "workbench",
+        "local",
+        "test-model",
+        {"prompt": "How many?"},
+        [{"name": "omop_concept_count", "input": {"concept_id": 1}}],
+    )
 
 
 def test_agent_per_address_limit_uses_the_last_forwarded_address(app_with_limit):

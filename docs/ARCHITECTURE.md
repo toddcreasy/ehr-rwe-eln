@@ -74,6 +74,8 @@ Three places, all on Claude Opus 4.6 through [Amazon Bedrock](https://docs.claud
 
 All three are scored by evals in `evals/` against the real model. They are slow and billed, so they run by hand, never in CI.
 
+Every run of all three is recorded in `audit.run` in Aurora (`src/ehr_rwe_eln/audit.py`, migration 023): the agent, model, git commit, a hash of the system prompt, the input, the tool calls with their inputs, the output, the guardrail result, and tokens. Each row's hash covers its fields and the previous row's hash, so `scripts/check_audit_chain.py` finds an edited row or one removed from the middle; a trigger refuses updates and deletes outright. Public prompts are cleared after 30 days and their hashes kept, so the chain still checks. Each literature proposal points at the run that made it, so a curator decision traces back to its model call. The records follow the shape of FDA 21 CFR Part 11 (who, what, when, which model and prompt), but curator names are typed, not signed in, so this is not Part 11 compliance and does not claim to be. Curator decisions are recorded on a local run only.
+
 ## Stack
 
 | Slot | Tool | Why |
