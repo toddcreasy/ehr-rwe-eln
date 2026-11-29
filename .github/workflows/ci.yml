@@ -63,16 +63,26 @@ jobs:
       - run: terraform fmt -check -recursive -diff infra/terraform
       # The shared modules live in toddcreasy/project-template, which is private. MODULES_TOKEN is a
       # fine-grained token with read-only Contents on that one repo; git sends it only to that URL.
+      # GitHub gives no secrets to fork PRs, so those skip the module-dependent checks below; they
+      # run again on main after the merge.
       - name: Let Terraform fetch the shared modules
+        id: modules
         env:
           MODULES_TOKEN: ${{ secrets.MODULES_TOKEN }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
+          if [ "$FORK" = "true" ]; then
+            echo "::notice::Fork PR: no MODULES_TOKEN, so validate, test, and trivy are skipped. They run on main after the merge."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$MODULES_TOKEN" ]; then echo "::error::MODULES_TOKEN secret is not set"; exit 1; fi
           auth=$(printf 'x-access-token:%s' "$MODULES_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           git config --global http.https://github.com/toddcreasy/project-template.git/.extraheader \
             "AUTHORIZATION: basic $auth"
       - name: Validate each stack
+        if: steps.modules.outputs.skip != 'true'
         run: |
           for stack in bootstrap foundation app; do
             terraform -chdir=infra/terraform/$stack init -backend=false -input=false
@@ -80,7 +90,8 @@ jobs:
           done
       - run: tflint --init --config "$PWD/.tflint.hcl"
       - run: tflint --recursive --config "$PWD/.tflint.hcl" --chdir infra/terraform
-      - run: trivy config --severity HIGH,CRITICAL --exit-code 1 infra/terraform
+      - if: steps.modules.outputs.skip != 'true'
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 infra/terraform
 
   # Secrets, passwords, usernames, and email addresses must never reach the repository. gitleaks
   # scans every commit in the history and every file at this commit with its default rules plus
