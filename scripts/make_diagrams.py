@@ -29,7 +29,51 @@ CSS = (
     ".g{fill:#3E4C59;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}"
     ".e{fill:#3E4C59;font-size:10.5px}"
     "a:hover rect.n{stroke-width:2.5}g.h:hover rect.n{stroke-width:2.5}"
+    "#tip{pointer-events:none}#tip div{box-sizing:border-box;background:#52606D;color:#FFFFFF;"
+    "border-radius:6px;"
+    "line-height:1.45;font-family:" + FONT + "}"
 )
+# Browsers draw <title> tooltips small, at a size no CSS reaches. This moves each note into
+# data-tip and draws it in a box at 14px on screen, whatever the SVG is scaled to.
+TIP = """<script><![CDATA[
+window.addEventListener("load", function () {
+  var svg = document.documentElement, X = "http://www.w3.org/1999/xhtml";
+  [].slice.call(document.querySelectorAll("title")).forEach(function (t) {
+    var p = t.parentNode;
+    if (p === svg) return;
+    p.setAttribute("data-tip", t.textContent);
+    p.setAttribute("aria-label", t.textContent);
+    p.removeChild(t);
+  });
+  var fo = document.createElementNS(svg.namespaceURI, "foreignObject");
+  var box = document.createElementNS(X, "div");
+  fo.setAttribute("id", "tip");
+  fo.setAttribute("visibility", "hidden");
+  fo.appendChild(box);
+  svg.appendChild(fo);
+  var vb = svg.viewBox.baseVal;
+  svg.addEventListener("mousemove", function (e) {
+    var el = e.target.closest && e.target.closest("[data-tip]");
+    if (!el) { fo.setAttribute("visibility", "hidden"); return; }
+    var m = svg.getScreenCTM(), k = 1 / m.a, w = 380 * k;
+    box.textContent = el.getAttribute("data-tip");
+    box.style.fontSize = 14 * k + "px";
+    box.style.padding = 9 * k + "px " + 12 * k + "px";
+    fo.setAttribute("width", w);
+    fo.setAttribute("height", vb.height);
+    var h = box.getBoundingClientRect().height * k + 2 * k;
+    var pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    pt = pt.matrixTransform(m.inverse());
+    var x = pt.x + 16 * k, y = pt.y + 20 * k;
+    if (x + w > vb.x + vb.width) x = Math.max(vb.x, pt.x - 16 * k - w);
+    if (y + h > vb.y + vb.height) y = Math.max(vb.y, pt.y - 12 * k - h);
+    fo.setAttribute("x", x); fo.setAttribute("y", y); fo.setAttribute("height", h);
+    fo.setAttribute("visibility", "visible");
+  });
+  svg.addEventListener("mouseleave", function () { fo.setAttribute("visibility", "hidden"); });
+});
+]]></script>"""
 ARROW = (
     '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
     'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3E4C59"/></marker></defs>'
@@ -49,6 +93,7 @@ def header(width, height, title, desc):
         ARROW,
         f'<rect width="{width}" height="{height}" fill="#FFFFFF"/>',
         f"<style>{CSS}</style>",
+        TIP,
     ]
 
 
@@ -101,8 +146,8 @@ s = header(
     "Redshift Serverless. Data quality, target trial emulation, synthetic data releases, and a "
     "synthetic genotype study read it; the ELN bridge writes lab results into it with Claude; "
     "variant curation classifies the study's clinical panel. Module results live in Aurora, "
-    "heavy jobs run as Fargate tasks, and the app, RWE Workbench, runs on ECS with Claude on "
-    "Amazon Bedrock.",
+    "heavy jobs run as Fargate tasks, and the app, RWE Workbench, runs on ECS behind CloudFront "
+    "with Claude on Amazon Bedrock.",
 )
 s.append('<text x="40" y="26" class="t" font-size="15" font-weight="700">ehr-rwe-eln</text>')
 s.append(
@@ -120,15 +165,22 @@ s.append(
         1160,
         210,
         "AWS, us-east-1, all in Terraform",
-        "infra/terraform: bootstrap/ (state bucket), foundation/ (network, lake, Redshift, "
-        "Aurora, budget, audit), app/ (ECR, ECS, CodeBuild, Fargate tasks, Guardrail, alarms). "
-        "Public subnets only, no NAT gateway: each task gets a public IP.",
+        "infra/terraform: bootstrap/ holds the state bucket; foundation/ the network, lake, "
+        "Redshift, Aurora, budget, and audit; app/ holds ECR (Amazon Elastic Container "
+        "Registry), ECS (Amazon Elastic Container Service), CodeBuild, the Fargate tasks, the "
+        "Guardrail, the alarms, and the web domain. The network is a VPC (Amazon Virtual "
+        "Private Cloud) across three Availability Zones. The app and the Fargate tasks run in "
+        "two public subnets, each task with a public IP address, so there is no NAT (network "
+        "address translation) gateway. Aurora and Redshift sit in three private subnets, and "
+        "their security groups (per-resource firewalls) accept only the app's security group, "
+        "on ports 5432 and 5439. An S3 (Amazon Simple Storage Service) gateway endpoint carries "
+        "bucket traffic inside the VPC.",
     )
 )
 s += [
     node(
         C[0],
-        RA,
+        RB,
         DW,
         NH,
         "outside",
@@ -136,7 +188,25 @@ s += [
         "the public demo, no sign-in",
         "The dashboards: data quality, target trials, ELN extraction, synthetic releases, and "
         "variant curation, plus the agent. No sign-in; /api/agent has a daily token limit and "
-        "10 calls an hour per address, and curator decisions are off in the demo.",
+        "10 calls an hour per address, and curator decisions are off in the demo. The browser "
+        "reaches the app at its own domain, through CloudFront.",
+    ),
+    node(
+        C[0],
+        RA,
+        DW,
+        NH,
+        "runtime",
+        "CloudFront, Route 53",
+        "the domain, ACM certificate",
+        "Amazon CloudFront is AWS's CDN (content delivery network). Route 53 (Amazon's DNS "
+        "service) points the app's domain at it, and ACM (AWS Certificate Manager) issues its "
+        "certificate. Nothing is cached: every request goes on to the Express Mode load "
+        "balancer over HTTPS, with a secret X-Origin-Verify header. The app trusts the "
+        "visitor's address in CloudFront-Viewer-Address, which the per-address limit counts, "
+        "only when that secret matches. No WAF (web application firewall): about $6 a month "
+        "against a $100 budget, and /api/agent is bounded in the app.",
+        REPO + "infra/terraform/app/web_domain.tf",
     ),
     node(
         C[1],
@@ -146,9 +216,14 @@ s += [
         "runtime",
         "RWE Workbench",
         "ECS Express Mode, 1 x86 task",
-        "One container serves the API under /api and the static Next.js frontend at /. ECS "
-        "Express Mode builds the load balancer, HTTPS certificate, and URL. The image is built "
-        "by CodeBuild and tagged with its git commit.",
+        "ECS (Amazon Elastic Container Service) is AWS's service for running containers. One "
+        "container serves the API under /api and the static Next.js frontend at /. ECS Express "
+        "Mode builds the internet-facing load balancer, which health-checks /api/health, an "
+        "HTTPS certificate on an AWS-provided URL, and the task's scaling, held at one task. "
+        "CloudFront is the front door; a call straight to the Express URL lacks the secret "
+        "header, so the app never trusts the address it claims. The image is built by "
+        "CodeBuild, stored in ECR (Amazon Elastic Container Registry), and tagged with its git "
+        "commit.",
         REPO + "infra/terraform/app/service.tf",
     ),
     node(
@@ -159,9 +234,12 @@ s += [
         "outside",
         "Amazon Bedrock",
         "Claude Opus 4.6, Guardrail",
-        "Claude through the Anthropic SDK's AnthropicBedrock client, with IAM credentials (SSO "
-        "on the laptop, the task role on ECS); no API key. A Bedrock Guardrail checks every "
-        "/api/agent call. Used by the agent, ELN extraction, and literature curation.",
+        "Amazon Bedrock is AWS's service for calling foundation models such as Claude. Claude "
+        "comes through the Anthropic SDK's AnthropicBedrock client, with IAM (AWS Identity and "
+        "Access Management) credentials: SSO (single sign-on) on the laptop, the task role on "
+        "ECS (Amazon Elastic Container Service). No API key. A Bedrock Guardrail, which filters "
+        "what goes in and out of the model, checks every /api/agent call. Used by the agent, "
+        "ELN extraction, and literature curation.",
         "https://docs.claude.com/en/docs/build-with-claude/claude-on-amazon-bedrock",
     ),
     node(
@@ -172,9 +250,10 @@ s += [
         "ops",
         "CodeBuild, ECR",
         "builds every image",
-        "CodeBuild builds the app image and each Fargate task's image into its own ECR "
-        "repository; task image tags are a hash of their Dockerfile and task script, and tags "
-        "are immutable.",
+        "AWS CodeBuild is AWS's managed build service; ECR (Amazon Elastic Container Registry) "
+        "stores container images. CodeBuild builds the app image and each Fargate task's image "
+        "into its own ECR repository; task image tags are a hash of their Dockerfile and task "
+        "script, and tags are immutable.",
         REPO + "infra/terraform/app/app_build.tf",
     ),
     node(
@@ -185,8 +264,11 @@ s += [
         "ops",
         "Budget, alarms, audit",
         "$100 a month, email",
-        "An AWS Budget on resources tagged project = ehr-rwe-eln, CloudWatch alarms (agent "
-        "tokens, app errors, Bedrock errors, Guardrail interventions) to email, and CloudTrail.",
+        "AWS Budgets tracks spend against a limit; Amazon CloudWatch collects metrics and logs "
+        "and raises alarms; AWS CloudTrail records every API call made in the account. Here: a "
+        "budget on resources tagged project = ehr-rwe-eln, CloudWatch alarms (agent tokens, app "
+        "errors, Bedrock errors, Guardrail interventions) to email, and a CloudTrail trail kept "
+        "a year, with log file validation, so a changed or deleted log file can be detected.",
         REPO + "infra/terraform/app/alarms.tf",
     ),
     node(
@@ -197,9 +279,13 @@ s += [
         "data",
         "Aurora Serverless v2",
         "PostgreSQL 18.6 + pgvector",
+        "Amazon Aurora is AWS's managed PostgreSQL-compatible database; Serverless v2 scales "
+        "its capacity with load. "
         "App state and every module's results (dq, tte, eln, synth, curation), plus omop_stats, "
         "the precomputed concept counts the agent reads, so public calls never reach Redshift. "
-        "Never holds OMOP. Pauses to zero when idle.",
+        "Never holds OMOP. Pauses to zero when idle. Sits in private subnets, reached only "
+        "from the app's security group. The app signs in with an IAM (AWS Identity and Access "
+        "Management) authentication token that lasts 15 minutes, not a stored password.",
         REPO + "infra/terraform/foundation/aurora.tf",
     ),
     node(
@@ -210,8 +296,10 @@ s += [
         "data",
         "S3 Tables",
         "OMOP as Iceberg, cdm",
-        "The OMOP CDM v5.4 tables as Apache Iceberg in an S3 table bucket, namespace cdm, in the "
-        "Glue Data Catalog; Lake Formation grants each reader its tables.",
+        "S3 (Amazon Simple Storage Service) Tables stores Apache Iceberg tables in a table "
+        "bucket. The OMOP CDM v5.4 tables live there in namespace cdm, listed in the AWS Glue "
+        "Data Catalog, the index query engines use to find tables. AWS Lake Formation grants "
+        "each reader its tables.",
         REPO + "infra/terraform/foundation/lake.tf",
     ),
     node(
@@ -222,9 +310,12 @@ s += [
         "runtime",
         "Redshift Serverless",
         "SQL on the lake, 150 RPU-h",
-        "Every OMOP reader goes through it, in SQL that also runs on the staging Postgres. "
-        "Billed per second of compute, capped at 150 RPU-hours a month. A Data API session is "
-        "billed until it ends, so RedshiftSession ends it when its block ends.",
+        "Amazon Redshift is AWS's data warehouse; Serverless means no cluster to run, billed "
+        "only for compute used. Every OMOP reader goes through it, in SQL that also runs on the "
+        "staging Postgres. Billed per second of compute, capped at 150 RPU-hours (Redshift "
+        "Processing Unit hours) a month. A Data API session (SQL over HTTPS, no driver) is "
+        "billed until it ends, so RedshiftSession ends it when its block ends. Private "
+        "subnets, not publicly accessible.",
         REPO + "infra/terraform/foundation/redshift.tf",
     ),
     node(
@@ -235,13 +326,24 @@ s += [
         "runtime",
         "Fargate tasks",
         "on demand, x86",
-        "Heavy jobs leave the laptop: gwas (PLINK 2 and REGENIE), exomiser, lirical, bias "
+        "AWS Fargate runs containers on ECS (Amazon Elastic Container Service) with no servers "
+        "to manage. Heavy jobs leave the laptop: gwas (PLINK 2 and REGENIE), exomiser, lirical, "
+        "bias "
         "(BIAS-2015), and synth (synthetic releases and their reports); monitor, the privacy "
-        "checks, daily at 11:00 UTC; and bastion, the tunnel to Redshift. Billed only while a "
-        "task runs. Genomics inputs and outputs are in the genomics bucket.",
+        "checks, daily at 11:00 UTC; and bastion, started only when a laptop needs Aurora or "
+        "Redshift, reached through AWS Systems Manager Session Manager with ECS Exec, and "
+        "stopped after an hour. Billed only while a "
+        "task runs. Genomics inputs and outputs are in the genomics S3 (Amazon Simple Storage "
+        "Service) bucket.",
         REPO + "infra/terraform/app",
     ),
-    arrow([(C[0] + DW, ma), (C[1], ma)], "HTTPS", C[0] + DW + 4, ma - 6),
+    arrow(
+        [(C[0] + DW / 2, RB), (C[0] + DW / 2, RA + NH)],
+        "HTTPS",
+        C[0] + DW / 2 + 8,
+        (RA + NH + RB) // 2 + 4,
+    ),
+    arrow([(C[0] + DW, ma), (C[1], ma)], "origin", C[0] + DW + 4, ma - 6),
     arrow([(C[1] + DW, ma), (C[2], ma)], "agent", C[1] + DW + 8, ma - 6),
     arrow(
         [(C[1] + DW / 2, RA + NH), (C[1] + DW / 2, RB)], "read, write", C[1] + DW / 2 + 8, RB - 8
@@ -299,7 +401,7 @@ s += [
         "OHDSI R tools",
         "R 4.6.1 and Java 21 with OHDSI HADES: DataQualityDashboard, CohortMethod, and "
         "TrialEmulation. scripts/hades.py starts the bastion task, opens a tunnel, and connects "
-        "over JDBC with a one-hour IAM password.",
+        "over JDBC with a one-hour IAM (AWS Identity and Access Management) password.",
         REPO + "docker/hades.Dockerfile",
     ),
     node(
@@ -404,9 +506,11 @@ s += [
         "outside",
         "Amazon Bedrock",
         "Claude Opus 4.6, IAM auth",
-        "Claude on Bedrock through the Anthropic SDK's AnthropicBedrock client, with AWS "
-        "credentials (SSO locally, the task role on ECS); no API key. ELN extraction calls it a "
-        "few entries at a time; variant curation sends it passages that name a variant.",
+        "Amazon Bedrock is AWS's service for calling foundation models such as Claude. Claude "
+        "comes through the Anthropic SDK's AnthropicBedrock client, with AWS credentials: SSO "
+        "(single sign-on) locally, the task role on ECS (Amazon Elastic Container Service). No "
+        "API key. ELN extraction calls it a few entries at a time; variant curation sends it "
+        "passages that name a variant.",
         "https://docs.claude.com/en/docs/build-with-claude/claude-on-amazon-bedrock",
     ),
     node(
@@ -444,7 +548,7 @@ s += [
         "S3 Tables, via Redshift",
         "The one OMOP database every module shares: person, visits, conditions, drugs, "
         "measurements, eras, cohorts, and the ELN's and the panel's rows. Built in the staging "
-        "Postgres, published to the lake, read through Redshift.",
+        "Postgres, published to the lake (S3 Tables), read through Amazon Redshift.",
         "https://ohdsi.github.io/CommonDataModel/cdm54.html",
     ),
     node(
@@ -570,9 +674,9 @@ s += [
         "data",
         "Genomics files",
         "VCF, PLINK, dbGaP tables",
-        "Laid out as dbGaP distributes a study, in data/genomics and the genomics bucket, where "
-        "the Fargate tasks read them. The registry linking study codes to persons is written "
-        "apart, to data/registry/.",
+        "Laid out as dbGaP distributes a study, in data/genomics and the genomics S3 (Amazon "
+        "Simple Storage Service) bucket, where the Fargate tasks read them. The registry linking "
+        "study codes to persons is written apart, to data/registry/.",
         MOD + "genomics.md",
     ),
     node(

@@ -3,7 +3,46 @@
 <desc>The OMOP CDM v5.4 tables are Iceberg tables in the cdm namespace of an S3 table bucket, read through Redshift Serverless: clinical events keyed to person, derived eras and cohorts, and the Athena vocabularies keyed to concept. Aurora PostgreSQL holds each module&#x27;s results in the dq, tte, eln, synth, and curation schemas, and the app&#x27;s own state. Genotypes, registries, the FHIR bundle, and data cards are files under data/.</desc>
 <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3E4C59"/></marker></defs>
 <rect width="1240" height="1250" fill="#FFFFFF"/>
-<style>.t{fill:#1F2933}.s{fill:#52606D;font-size:11px}.g{fill:#3E4C59;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}.e{fill:#3E4C59;font-size:10.5px}a:hover rect.n{stroke-width:2.5}g.h:hover rect.n{stroke-width:2.5}</style>
+<style>.t{fill:#1F2933}.s{fill:#52606D;font-size:11px}.g{fill:#3E4C59;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}.e{fill:#3E4C59;font-size:10.5px}a:hover rect.n{stroke-width:2.5}g.h:hover rect.n{stroke-width:2.5}#tip{pointer-events:none}#tip div{box-sizing:border-box;background:#52606D;color:#FFFFFF;border-radius:6px;line-height:1.45;font-family:-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif}</style>
+<script><![CDATA[
+window.addEventListener("load", function () {
+  var svg = document.documentElement, X = "http://www.w3.org/1999/xhtml";
+  [].slice.call(document.querySelectorAll("title")).forEach(function (t) {
+    var p = t.parentNode;
+    if (p === svg) return;
+    p.setAttribute("data-tip", t.textContent);
+    p.setAttribute("aria-label", t.textContent);
+    p.removeChild(t);
+  });
+  var fo = document.createElementNS(svg.namespaceURI, "foreignObject");
+  var box = document.createElementNS(X, "div");
+  fo.setAttribute("id", "tip");
+  fo.setAttribute("visibility", "hidden");
+  fo.appendChild(box);
+  svg.appendChild(fo);
+  var vb = svg.viewBox.baseVal;
+  svg.addEventListener("mousemove", function (e) {
+    var el = e.target.closest && e.target.closest("[data-tip]");
+    if (!el) { fo.setAttribute("visibility", "hidden"); return; }
+    var m = svg.getScreenCTM(), k = 1 / m.a, w = 380 * k;
+    box.textContent = el.getAttribute("data-tip");
+    box.style.fontSize = 14 * k + "px";
+    box.style.padding = 9 * k + "px " + 12 * k + "px";
+    fo.setAttribute("width", w);
+    fo.setAttribute("height", vb.height);
+    var h = box.getBoundingClientRect().height * k + 2 * k;
+    var pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    pt = pt.matrixTransform(m.inverse());
+    var x = pt.x + 16 * k, y = pt.y + 20 * k;
+    if (x + w > vb.x + vb.width) x = Math.max(vb.x, pt.x - 16 * k - w);
+    if (y + h > vb.y + vb.height) y = Math.max(vb.y, pt.y - 12 * k - h);
+    fo.setAttribute("x", x); fo.setAttribute("y", y); fo.setAttribute("height", h);
+    fo.setAttribute("visibility", "visible");
+  });
+  svg.addEventListener("mouseleave", function () { fo.setAttribute("visibility", "hidden"); });
+});
+]]></script>
 <text x="40" y="26" class="t" font-size="15" font-weight="700">ehr_rwe_eln</text>
 <text x="140" y="26" class="s">Row counts are from the 23,421-person build. Open the SVG on its own and hover a table for what it holds.</text>
 <g><title>scripts/build_omop.py builds cdm in the staging Postgres and scripts/publish_omop.py copies it to the lake. Alembic migrations create the Aurora schemas and record their version in public.alembic_version. Foreign keys on the left are OMOP&#x27;s own; Iceberg does not enforce them. A second patient population would be a second CDM namespace, not a second database.</title><rect x="40" y="40" width="1160" height="950" rx="10" fill="#FAFBFC" stroke="#CBD2D9" stroke-width="1"/><text x="54" y="60" class="g">OMOP in the lake, module results in Aurora</text></g>
