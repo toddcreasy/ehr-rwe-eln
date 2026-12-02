@@ -146,8 +146,8 @@ s = header(
     "Redshift Serverless. Data quality, target trial emulation, synthetic data releases, and a "
     "synthetic genotype study read it; the ELN bridge writes lab results into it with Claude; "
     "variant curation classifies the study's clinical panel. Module results live in Aurora, "
-    "heavy jobs run as Fargate tasks, and the app, RWE Workbench, runs on ECS with Claude on "
-    "Amazon Bedrock.",
+    "heavy jobs run as Fargate tasks, and the app, RWE Workbench, runs on ECS behind CloudFront "
+    "with Claude on Amazon Bedrock.",
 )
 s.append('<text x="40" y="26" class="t" font-size="15" font-weight="700">ehr-rwe-eln</text>')
 s.append(
@@ -168,14 +168,19 @@ s.append(
         "infra/terraform: bootstrap/ holds the state bucket; foundation/ the network, lake, "
         "Redshift, Aurora, budget, and audit; app/ holds ECR (Amazon Elastic Container "
         "Registry), ECS (Amazon Elastic Container Service), CodeBuild, the Fargate tasks, the "
-        "Guardrail, and the alarms. Public subnets only, no NAT (network address translation) "
-        "gateway: each task gets a public IP address.",
+        "Guardrail, the alarms, and the web domain. The network is a VPC (Amazon Virtual "
+        "Private Cloud) across three Availability Zones. The app and the Fargate tasks run in "
+        "two public subnets, each task with a public IP address, so there is no NAT (network "
+        "address translation) gateway. Aurora and Redshift sit in three private subnets, and "
+        "their security groups (per-resource firewalls) accept only the app's security group, "
+        "on ports 5432 and 5439. An S3 (Amazon Simple Storage Service) gateway endpoint carries "
+        "bucket traffic inside the VPC.",
     )
 )
 s += [
     node(
         C[0],
-        RA,
+        RB,
         DW,
         NH,
         "outside",
@@ -183,7 +188,25 @@ s += [
         "the public demo, no sign-in",
         "The dashboards: data quality, target trials, ELN extraction, synthetic releases, and "
         "variant curation, plus the agent. No sign-in; /api/agent has a daily token limit and "
-        "10 calls an hour per address, and curator decisions are off in the demo.",
+        "10 calls an hour per address, and curator decisions are off in the demo. The browser "
+        "reaches the app at its own domain, through CloudFront.",
+    ),
+    node(
+        C[0],
+        RA,
+        DW,
+        NH,
+        "runtime",
+        "CloudFront, Route 53",
+        "the domain, ACM certificate",
+        "Amazon CloudFront is AWS's CDN (content delivery network). Route 53 (Amazon's DNS "
+        "service) points the app's domain at it, and ACM (AWS Certificate Manager) issues its "
+        "certificate. Nothing is cached: every request goes on to the Express Mode load "
+        "balancer over HTTPS, with a secret X-Origin-Verify header. The app trusts the "
+        "visitor's address in CloudFront-Viewer-Address, which the per-address limit counts, "
+        "only when that secret matches. No WAF (web application firewall): about $6 a month "
+        "against a $100 budget, and /api/agent is bounded in the app.",
+        REPO + "infra/terraform/app/web_domain.tf",
     ),
     node(
         C[1],
@@ -195,7 +218,10 @@ s += [
         "ECS Express Mode, 1 x86 task",
         "ECS (Amazon Elastic Container Service) is AWS's service for running containers. One "
         "container serves the API under /api and the static Next.js frontend at /. ECS Express "
-        "Mode builds the load balancer, HTTPS certificate, and URL. The image is built by "
+        "Mode builds the internet-facing load balancer, which health-checks /api/health, an "
+        "HTTPS certificate on an AWS-provided URL, and the task's scaling, held at one task. "
+        "CloudFront is the front door; a call straight to the Express URL lacks the secret "
+        "header, so the app never trusts the address it claims. The image is built by "
         "CodeBuild, stored in ECR (Amazon Elastic Container Registry), and tagged with its git "
         "commit.",
         REPO + "infra/terraform/app/service.tf",
@@ -241,7 +267,8 @@ s += [
         "AWS Budgets tracks spend against a limit; Amazon CloudWatch collects metrics and logs "
         "and raises alarms; AWS CloudTrail records every API call made in the account. Here: a "
         "budget on resources tagged project = ehr-rwe-eln, CloudWatch alarms (agent tokens, app "
-        "errors, Bedrock errors, Guardrail interventions) to email, and CloudTrail.",
+        "errors, Bedrock errors, Guardrail interventions) to email, and a CloudTrail trail kept "
+        "a year, with log file validation, so a changed or deleted log file can be detected.",
         REPO + "infra/terraform/app/alarms.tf",
     ),
     node(
@@ -256,7 +283,9 @@ s += [
         "its capacity with load. "
         "App state and every module's results (dq, tte, eln, synth, curation), plus omop_stats, "
         "the precomputed concept counts the agent reads, so public calls never reach Redshift. "
-        "Never holds OMOP. Pauses to zero when idle.",
+        "Never holds OMOP. Pauses to zero when idle. Sits in private subnets, reached only "
+        "from the app's security group. The app signs in with an IAM (AWS Identity and Access "
+        "Management) authentication token that lasts 15 minutes, not a stored password.",
         REPO + "infra/terraform/foundation/aurora.tf",
     ),
     node(
@@ -285,7 +314,8 @@ s += [
         "only for compute used. Every OMOP reader goes through it, in SQL that also runs on the "
         "staging Postgres. Billed per second of compute, capped at 150 RPU-hours (Redshift "
         "Processing Unit hours) a month. A Data API session (SQL over HTTPS, no driver) is "
-        "billed until it ends, so RedshiftSession ends it when its block ends.",
+        "billed until it ends, so RedshiftSession ends it when its block ends. Private "
+        "subnets, not publicly accessible.",
         REPO + "infra/terraform/foundation/redshift.tf",
     ),
     node(
@@ -300,12 +330,20 @@ s += [
         "to manage. Heavy jobs leave the laptop: gwas (PLINK 2 and REGENIE), exomiser, lirical, "
         "bias "
         "(BIAS-2015), and synth (synthetic releases and their reports); monitor, the privacy "
-        "checks, daily at 11:00 UTC; and bastion, the tunnel to Redshift. Billed only while a "
+        "checks, daily at 11:00 UTC; and bastion, started only when a laptop needs Aurora or "
+        "Redshift, reached through AWS Systems Manager Session Manager with ECS Exec, and "
+        "stopped after an hour. Billed only while a "
         "task runs. Genomics inputs and outputs are in the genomics S3 (Amazon Simple Storage "
         "Service) bucket.",
         REPO + "infra/terraform/app",
     ),
-    arrow([(C[0] + DW, ma), (C[1], ma)], "HTTPS", C[0] + DW + 4, ma - 6),
+    arrow(
+        [(C[0] + DW / 2, RB), (C[0] + DW / 2, RA + NH)],
+        "HTTPS",
+        C[0] + DW / 2 + 8,
+        (RA + NH + RB) // 2 + 4,
+    ),
+    arrow([(C[0] + DW, ma), (C[1], ma)], "origin", C[0] + DW + 4, ma - 6),
     arrow([(C[1] + DW, ma), (C[2], ma)], "agent", C[1] + DW + 8, ma - 6),
     arrow(
         [(C[1] + DW / 2, RA + NH), (C[1] + DW / 2, RB)], "read, write", C[1] + DW / 2 + 8, RB - 8
