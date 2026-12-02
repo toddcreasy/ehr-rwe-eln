@@ -10,12 +10,13 @@ Click the diagram for [the interactive version](https://toddcreasy.github.io/ehr
 
 1. [Where the data lives](#where-the-data-lives)
 2. [How data moves](#how-data-moves)
-3. [Where things run](#where-things-run)
-4. [The app](#the-app)
-5. [Where Claude is used](#where-claude-is-used)
-6. [Stack](#stack)
-7. [Design decisions](#design-decisions)
-8. [Known gaps](#known-gaps)
+3. [How a request reaches the app](#how-a-request-reaches-the-app)
+4. [Where things run](#where-things-run)
+5. [The app](#the-app)
+6. [Where Claude is used](#where-claude-is-used)
+7. [Stack](#stack)
+8. [Design decisions](#design-decisions)
+9. [Known gaps](#known-gaps)
 
 ## Where the data lives
 
@@ -40,13 +41,30 @@ Three modules only read OMOP. Data quality runs 2,384 checks and loads the resul
 
 Two write back. The ELN bridge reads free-text lab notebook entries, has Claude extract samples and results, and writes them as `specimen` and `measurement` rows, linked to the right person through a study subject registry. The genomics module draws people from OMOP for a simulated genotype study, writes the study as files, and writes the clinical panel's carriers back as `measurement` rows. Writers write to staging, and the tables are published again, so the lake is always a copy of a checked build.
 
+## How a request reaches the app
+
+The numbers match the diagram's top row. A reply goes back the same way.
+
+1. **DNS.** The browser looks up the app's domain in Route 53. Alias records point it at CloudFront; the hosted zone is made in project-template's ops/dns and delegated from the parent domain.
+2. **HTTPS to CloudFront.** CloudFront serves the domain with an ACM certificate (TLS 1.2 or later) and caches nothing. There is no WAF: about $6 a month against a $100 budget, and `/api/agent` is bounded in the app.
+3. **On to the load balancer.** CloudFront forwards every request over HTTPS to the internet-facing load balancer that ECS Express Mode builds and owns, and adds a secret `X-Origin-Verify` header. Requests can run 60 seconds, for the agent. Express Mode moves traffic between two target groups on each deploy, so Terraform adds nothing to the load balancer; that is why CloudFront sits in front of it instead (`infra/terraform/app/web_domain.tf`).
+4. **To the app.** The load balancer health-checks `/api/health` and sends the request to the app's one task. The app trusts the visitor's address in `CloudFront-Viewer-Address`, which the per-address limit counts, only when the secret header matches (`src/ehr_rwe_eln/api/limits.py`), so a direct call to the Express URL can't claim another address.
+5. **Aurora.** The app reads and writes Aurora, signing in with an IAM authentication token that lasts 15 minutes rather than a stored password.
+6. **Claude.** `/api/agent` calls Claude on Bedrock. IAM denies any model call from the app that lacks the Guardrail at a published version.
+
+Secrets Manager hands the task the origin secret at start. CloudWatch Logs keeps the app's logs and, through Bedrock model invocation logging, every Bedrock request and response with the caller's identity, each for 30 days.
+
+**The network.** One VPC across three Availability Zones (`infra/terraform/foundation/network.tf`). Two public subnets, behind an internet gateway, hold the load balancer, the app, and the Fargate tasks. Each task gets a public IP address, which is how it reaches ECR and AWS APIs without a NAT gateway (about $33 a month). Three private subnets with no route to the internet hold Aurora and Redshift. Security groups let the databases accept ports 5432 and 5439 only from the app and task group, and that group may send only HTTPS and those two ports. An S3 gateway endpoint, which is free, keeps bucket traffic inside the VPC.
+
 ## Where things run
 
 - **The app** runs on ECS Express Mode: one x86 task, built by CodeBuild and tagged with its git commit.
-- **Heavy jobs** run as on-demand x86 Fargate tasks, each from its own image built by CodeBuild: `gwas` (PLINK 2 and REGENIE), `exomiser`, `lirical`, `bias` (BIAS-2015), and `synth` (synthetic releases and their reports). A `scripts/run_*.py` script on the laptop builds the image if needed, starts the tasks, waits, and downloads the results. Nothing heavy runs in local Docker.
-- **The privacy monitor** runs as a Fargate task every day at 11:00 UTC, started by EventBridge Scheduler.
+- **Heavy jobs** run as on-demand x86 Fargate tasks, each from its own image built by CodeBuild: `gwas` (PLINK 2 and REGENIE), `exomiser`, `lirical`, `bias` (BIAS-2015), and `synth` (synthetic releases and their reports). The four genomics tasks read and write the genomics S3 bucket; `synth` reads OMOP through Redshift, fetches its code from that bucket, and writes releases and reports to Aurora. A `scripts/run_*.py` script on the laptop builds the image if needed, starts the tasks, waits, and downloads the results. Nothing heavy runs in local Docker.
+- **The privacy monitor** runs as a Fargate task every day at 11:00 UTC, started by EventBridge Scheduler. It reads through Redshift and writes to Aurora.
 - **OHDSI's R tools** (DataQualityDashboard, CohortMethod, TrialEmulation) run in the `hades` container on the laptop. `scripts/hades.py` starts the `bastion` task, opens a Systems Manager tunnel to Redshift, and connects over JDBC with a one-hour IAM password, so no Redshift password is stored anywhere.
 - **Scripts** run on the laptop with `uv run python scripts/<name>.py`. A Redshift Data API session is billed until it ends, so `RedshiftSession` ends it when its `with` block ends, and long computations run after the block.
+
+**Build, alerts, and audit.** CodeBuild builds every image and pushes it to its own ECR repository, with immutable tags. Four CloudWatch alarms (agent tokens past 80% of the daily limit, app 5xx responses, Bedrock throttles and errors, Guardrail interventions) publish to an SNS topic that emails the maintainer. AWS Budgets emails directly at 50% and 80% of actual spend and 100% of forecast. CloudTrail records every API call in the account, in every Region, for a year in a private S3 bucket, with log file validation so a changed or deleted log file can be detected; it is the only record of bastion port-forwarding sessions.
 
 Every AWS resource is in Terraform (`infra/terraform/`): `bootstrap/` for the state bucket, `foundation/` for the network, lake, Redshift, Aurora, budget, and audit trail, and `app/` for the rest. Details and costs are in the [infrastructure README](../infra/terraform/README.md).
 
@@ -62,7 +80,7 @@ The app is called RWE Workbench. One container runs [FastAPI](https://fastapi.ti
 | `/synth/` | Synthetic releases compared, with their data cards | `/api/synth/releases` |
 | `/curation/` | Each variant's evidence, criteria, literature proposals, and phenotype context; the curator's decision, with who and when | `/api/curation/runs` |
 
-It is a public demo with no sign-in, bounded instead: `/api/agent` has a daily token limit and 10 calls an hour per address, `PUBLIC_DEMO=true` turns off curator decisions, there is one task, and CloudWatch alarms email on token use, errors, and Guardrail interventions. See [Public demo limits](../infra/terraform/README.md#public-demo-limits).
+It is a public demo with no sign-in, bounded instead: `/api/agent` has a daily token limit and 10 calls an hour per address, `PUBLIC_DEMO=true` turns off curator decisions, there is one task, and CloudWatch alarms email through SNS on token use, errors, and Guardrail interventions. See [Public demo limits](../infra/terraform/README.md#public-demo-limits).
 
 ## Where Claude is used
 
@@ -84,6 +102,7 @@ Every run of all three is recorded in `audit.run` in Aurora (`src/ehr_rwe_eln/au
 | Warehouse SQL | Redshift Serverless | The AWS engine OHDSI's DatabaseConnector supports; billed per second, capped at 150 RPU-hours a month |
 | App database | Aurora Serverless v2 PostgreSQL 18.6 + [pgvector](https://github.com/pgvector/pgvector) | Row-by-row app writes and vector search, which Redshift is not built for; pauses to zero when idle |
 | Local database | PostgreSQL 18 + pgvector in [Docker Compose](https://docs.docker.com/compose/) | ETL staging and tests, on the same engine as Aurora |
+| Edge | CloudFront, Route 53, ACM | The app at its own domain; a secret header proves a request came through CloudFront; no caching |
 | App hosting | ECS Express Mode, one x86 task | Builds the load balancer, certificate, and URL; a public IP, so no NAT gateway |
 | Heavy jobs | Fargate tasks, images built by CodeBuild into ECR | Billed only while a task runs; x86 because REGENIE ships no ARM build |
 | Infrastructure | Terraform | Every resource in code, with a plan to review before each change |
