@@ -2,7 +2,7 @@
 
 How the pieces fit, why each tool fills its slot, and what is still missing. Setup is in [INSTALL.md](INSTALL.md); the build history, from the first AWS build through the local-first months to the move back to AWS, is in [SETUP.md](SETUP.md). Terms are defined in the [glossary](GLOSSARY.md).
 
-<a href="https://toddcreasy.github.io/ehr-rwe-eln/architecture.svg"><img src="architecture.svg" alt="ehr-rwe-eln architecture. Top, AWS, one request in numbered steps: the browser looks up the app's domain in Route 53, connects over HTTPS to CloudFront (with an ACM certificate), which passes the request with a secret header to the Express Mode load balancer, then to RWE Workbench on ECS; the app reads and writes Aurora Serverless v2 and calls Claude on Amazon Bedrock through a Guardrail. Secrets Manager supplies the app's secrets, CloudWatch Logs keeps the app's and Bedrock's logs, and a VPC across three zones holds the app in public subnets and the databases in private ones. The OMOP tables are Iceberg in S3 Tables, read through Redshift Serverless by on-demand Fargate tasks (gwas, exomiser, lirical, bias, synth, monitor, bastion), which write results to Aurora and genomics files to an S3 bucket; EventBridge Scheduler starts the monitor daily. Below, the laptop: the Compose Postgres where the ETL builds OMOP before it is published to the lake, the hades container with OHDSI's R tools reaching Redshift through the bastion, scripts that start every job, a Hail container, and the MCP server for Claude Code. Then AWS build, alerts, and audit: CodeBuild builds every image into ECR, CloudWatch alarms email through SNS, AWS Budgets emails on spend, and CloudTrail records the account. Middle: Synthea output and Athena vocabularies feed the cohort pipeline, which builds the OMOP tables. Data quality, target trial emulation, synthetic data, and synthetic genomics read OMOP and write their results to Aurora or files. The ELN bridge sends free-text entries to Claude and writes specimen and measurement rows into OMOP and a FHIR R4 bundle. Variant curation classifies the genomics panel's variants, with literature evidence proposed by Claude, and a curator decides. Bottom: pre-commit, pull requests, GitHub Actions, pytest, and evals." width="100%"></a>
+<a href="https://toddcreasy.github.io/ehr-rwe-eln/architecture.svg"><img src="architecture.svg" alt="ehr-rwe-eln architecture. Top, AWS, one request in numbered steps: the browser looks up the app's domain in Route 53, connects over HTTPS to CloudFront (with an ACM certificate), which passes the request with a secret header to the Express Mode load balancer, then to RWE Workbench on ECS; the app reads and writes Aurora Serverless v2 and calls Claude on Amazon Bedrock through a Guardrail. Secrets Manager supplies the app's secrets, CloudWatch Logs keeps the app's and Bedrock's logs, and a VPC across three zones holds the app in public subnets and the databases in private ones. The OMOP tables are Iceberg in S3 Tables, read through Redshift Serverless by on-demand Fargate tasks (gwas, exomiser, lirical, bias, synth, monitor, bastion), which write results to Aurora and genomics files to an S3 bucket; EventBridge Scheduler starts the monitor daily. Below, the laptop: the Compose Postgres where the ETL builds OMOP before it is published to the lake, the hades container with OHDSI's R tools reaching Redshift through the bastion, scripts that start every job, a Hail container, and the MCP server for Claude Code. Then AWS build, alerts, and audit: CodeBuild builds every image into ECR, CloudWatch alarms email through SNS, AWS Budgets emails on spend, and CloudTrail records the account. Then security between services, one card per step: HTTPS with TLS 1.2 or later to CloudFront, HTTPS and a secret header to the load balancer, plain HTTP inside the VPC from the load balancer to the app (the one unencrypted hop, drawn dashed in red), TLS and a 15-minute IAM token to Aurora, HTTPS with IAM and the Guardrail to Bedrock, and TLS, IAM, and Lake Formation for the lake. A lock marks each store encrypted at rest. Middle: Synthea output and Athena vocabularies feed the cohort pipeline, which builds the OMOP tables. Data quality, target trial emulation, synthetic data, and synthetic genomics read OMOP and write their results to Aurora or files. The ELN bridge sends free-text entries to Claude and writes specimen and measurement rows into OMOP and a FHIR R4 bundle. Variant curation classifies the genomics panel's variants, with literature evidence proposed by Claude, and a curator decides. Bottom: pre-commit, pull requests, GitHub Actions, pytest, and evals." width="100%"></a>
 
 Click the diagram for [the interactive version](https://toddcreasy.github.io/ehr-rwe-eln/architecture.svg): hover a box for what it does and why, and click it for its source or docs. `uv run python scripts/make_diagrams.py` redraws it.
 
@@ -11,12 +11,13 @@ Click the diagram for [the interactive version](https://toddcreasy.github.io/ehr
 1. [Where the data lives](#where-the-data-lives)
 2. [How data moves](#how-data-moves)
 3. [How a request reaches the app](#how-a-request-reaches-the-app)
-4. [Where things run](#where-things-run)
-5. [The app](#the-app)
-6. [Where Claude is used](#where-claude-is-used)
-7. [Stack](#stack)
-8. [Design decisions](#design-decisions)
-9. [Known gaps](#known-gaps)
+4. [Encryption and access](#encryption-and-access)
+5. [Where things run](#where-things-run)
+6. [The app](#the-app)
+7. [Where Claude is used](#where-claude-is-used)
+8. [Stack](#stack)
+9. [Design decisions](#design-decisions)
+10. [Known gaps](#known-gaps)
 
 ## Where the data lives
 
@@ -55,6 +56,23 @@ The numbers match the diagram's top row. A reply goes back the same way.
 Secrets Manager hands the task the origin secret at start. CloudWatch Logs keeps the app's logs and, through Bedrock model invocation logging, every Bedrock request and response with the caller's identity, each for 30 days.
 
 **The network.** One VPC across three Availability Zones (`infra/terraform/foundation/network.tf`). Two public subnets, behind an internet gateway, hold the load balancer, the app, and the Fargate tasks. Each task gets a public IP address, which is how it reaches ECR and AWS APIs without a NAT gateway (about $33 a month). Three private subnets with no route to the internet hold Aurora and Redshift. Security groups let the databases accept ports 5432 and 5439 only from the app and task group, and that group may send only HTTPS and those two ports. An S3 gateway endpoint, which is free, keeps bucket traffic inside the VPC.
+
+## Encryption and access
+
+The diagram's security panel has one card per step, and a lock on each box whose data is encrypted at rest. Every AWS API call, the Redshift Data API and Bedrock included, is HTTPS signed with IAM credentials: SSO on the laptop, the task role on AWS. Nothing uses an API key.
+
+| Step | In transit | Who may connect |
+|---|---|---|
+| 1-2 Browser to CloudFront | HTTPS, TLS 1.2 or later (`TLSv1.2_2021`); plain HTTP is redirected | Anyone: the demo is public, bounded by `/api/agent`'s limits |
+| 3 CloudFront to load balancer | HTTPS only, TLS 1.2; the listener uses AWS's TLS 1.3 policy with post-quantum key exchange | Anyone on 443. The `X-Origin-Verify` secret only decides whether the app trusts CloudFront's visitor address; it doesn't block a direct call to the Express URL |
+| 4 Load balancer to app | **Plain HTTP on port 8000**, inside the VPC | Only the load balancer's security group |
+| 5 App to Aurora | TLS required (`rds.force_ssl = 1`, TLS 1.2 at minimum); `sslmode=require` encrypts but doesn't check the certificate | A 15-minute IAM token from the task role; port 5432 only from the app and task group |
+| 6 App to Bedrock | HTTPS | The task role; IAM denies any call without the Guardrail at a published version |
+| Readers to Redshift | TLS required (`require_ssl = true`); the Data API is HTTPS. The hades container's JDBC runs through a Session Manager tunnel, SSL on, certificate not checked | IAM: Data API calls, or a one-hour IAM password for JDBC; port 5439 only from the app and task group. Lake Formation grants each reader its tables |
+
+Step 4 is the one gap. ECS Express Mode sets up that target group as HTTP, and encrypting it would need a certificate in the container. The traffic never leaves the VPC.
+
+At rest, everything that stores data is encrypted, and no key is customer managed: one costs $1 a month and adds little for synthetic data. Aurora uses the AWS managed KMS (AWS Key Management Service) key for RDS, Redshift an AWS owned key, and Secrets Manager its AWS managed key. S3 Tables, the genomics bucket, the CloudTrail bucket, and the Terraform state bucket use SSE-S3 (server-side encryption with keys S3 manages); the three ordinary buckets block public access and refuse any request not made over TLS. ECR repositories use AES-256, and CloudWatch Logs encrypts with keys it manages. The SNS alerts topic is the exception: encrypting it needs a customer managed key, and it carries only alarm text. On the laptop, the Compose Postgres and `data/` have no encryption of their own; they are as protected as the laptop's disk.
 
 ## Where things run
 
