@@ -132,9 +132,9 @@ def arrow(points, label="", lx=None, ly=None, anchor="start"):
     return out + "</g>"
 
 
-W, H = 1240, 1160
+W, H = 1240, 1410
 # Everything below the AWS and laptop panels moves down this far.
-SHIFT = 210
+SHIFT = 460
 NH, DW = 56, 190
 C = [60, 290, 520, 750, 980]
 s = header(
@@ -155,157 +155,228 @@ s.append(
     "Open the SVG on its own and hover a box for what it does and why.</text>"
 )
 
-# AWS.
-RA, RB = 90, 172
-ma, mb = RA + NH // 2, RB + NH // 2
+# AWS. Six columns; the top row is one visitor request, in order, numbered in the panel header.
+G, GW = [60, 250, 440, 630, 820, 1010], 160
+R1, R2, R3 = 90, 180, 290
+m1, m2, m3 = R1 + NH // 2, R2 + NH // 2, R3 + NH // 2
 s.append(
     panel(
         40,
         40,
         1160,
-        210,
+        345,
         "AWS, us-east-1, all in Terraform",
-        "infra/terraform: bootstrap/ holds the state bucket; foundation/ the network, lake, "
-        "Redshift, Aurora, budget, and audit; app/ holds ECR (Amazon Elastic Container "
-        "Registry), ECS (Amazon Elastic Container Service), CodeBuild, the Fargate tasks, the "
-        "Guardrail, the alarms, and the web domain. The network is a VPC (Amazon Virtual "
-        "Private Cloud) across three Availability Zones. The app and the Fargate tasks run in "
-        "two public subnets, each task with a public IP address, so there is no NAT (network "
-        "address translation) gateway. Aurora and Redshift sit in three private subnets, and "
-        "their security groups (per-resource firewalls) accept only the app's security group, "
-        "on ports 5432 and 5439. An S3 (Amazon Simple Storage Service) gateway endpoint carries "
-        "bucket traffic inside the VPC.",
+        "infra/terraform: bootstrap/ holds the S3 (Amazon Simple Storage Service) bucket for "
+        "Terraform's state; foundation/ the network, lake, Redshift, Aurora, budget, and audit; "
+        "app/ the web app, its domain, the Fargate tasks, the Guardrail, the image builds, and "
+        "the alarms. The numbers follow one visitor request from the browser to the data and "
+        "back.",
     )
+)
+s.append(
+    '<text x="310" y="60" class="s">1 DNS, 2 HTTPS, 3 load balancer with the secret header, '
+    "4 app, 5 Aurora, 6 Claude through the Guardrail; replies return the same way.</text>"
 )
 s += [
     node(
-        C[0],
-        RB,
-        DW,
+        G[0],
+        R1,
+        GW,
         NH,
         "outside",
         "Browser",
-        "the public demo, no sign-in",
+        "public demo, no sign-in",
         "The dashboards: data quality, target trials, ELN extraction, synthetic releases, and "
         "variant curation, plus the agent. No sign-in; /api/agent has a daily token limit and "
-        "10 calls an hour per address, and curator decisions are off in the demo. The browser "
-        "reaches the app at its own domain, through CloudFront.",
+        "10 calls an hour per address, and curator decisions are off in the demo. It looks up "
+        "the app's domain in Route 53 (1), then talks HTTPS to CloudFront (2).",
     ),
     node(
-        C[0],
-        RA,
-        DW,
+        G[1],
+        R1,
+        GW,
         NH,
         "runtime",
-        "CloudFront, Route 53",
-        "the domain, ACM certificate",
-        "Amazon CloudFront is AWS's CDN (content delivery network). Route 53 (Amazon's DNS "
-        "service) points the app's domain at it, and ACM (AWS Certificate Manager) issues its "
-        "certificate. Nothing is cached: every request goes on to the Express Mode load "
-        "balancer over HTTPS, with a secret X-Origin-Verify header. The app trusts the "
-        "visitor's address in CloudFront-Viewer-Address, which the per-address limit counts, "
-        "only when that secret matches. No WAF (web application firewall): about $6 a month "
-        "against a $100 budget, and /api/agent is bounded in the app.",
+        "CloudFront",
+        "the app's domain, no cache",
+        "Amazon CloudFront is AWS's CDN (content delivery network). It serves the app's domain "
+        "with the ACM certificate, caches nothing, and passes every request on to the load "
+        "balancer over HTTPS (3) with a secret X-Origin-Verify header; requests can run 60 "
+        "seconds, for the agent. The app trusts the visitor's address in "
+        "CloudFront-Viewer-Address, which the per-address limit counts, only when that secret "
+        "matches. No WAF (web application firewall): about $6 a month against a $100 budget, "
+        "and /api/agent is bounded in the app.",
         REPO + "infra/terraform/app/web_domain.tf",
     ),
     node(
-        C[1],
-        RA,
-        DW,
+        G[2],
+        R1,
+        GW,
         NH,
         "runtime",
-        "RWE Workbench",
-        "ECS Express Mode, 1 x86 task",
-        "ECS (Amazon Elastic Container Service) is AWS's service for running containers. One "
-        "container serves the API under /api and the static Next.js frontend at /. ECS Express "
-        "Mode builds the internet-facing load balancer, which health-checks /api/health, an "
-        "HTTPS certificate on an AWS-provided URL, and the task's scaling, held at one task. "
-        "CloudFront is the front door; a call straight to the Express URL lacks the secret "
-        "header, so the app never trusts the address it claims. The image is built by "
-        "CodeBuild, stored in ECR (Amazon Elastic Container Registry), and tagged with its git "
-        "commit.",
+        "Load balancer",
+        "Express Mode, HTTPS",
+        "An internet-facing ALB (Application Load Balancer) in the public subnets, built and "
+        "owned by ECS Express Mode: HTTPS on an AWS-provided URL with its own certificate, health "
+        "checks on /api/health, a 60 second idle timeout, and traffic moved between two target "
+        "groups on each deploy. Because Express Mode rewrites it, Terraform adds nothing to it; "
+        "CloudFront sits in front. It sends each request to the app's task (4).",
         REPO + "infra/terraform/app/service.tf",
     ),
     node(
-        C[2],
-        RA,
-        DW,
+        G[3],
+        R1,
+        GW,
+        NH,
+        "runtime",
+        "RWE Workbench",
+        "ECS task, 1 x86",
+        "ECS (Amazon Elastic Container Service) runs the app as one Express Mode service, held "
+        "at one task: a cost ceiling, and the per-address limit lives in that task's memory. One "
+        "container serves the API under /api and the static Next.js frontend at /. It reads and "
+        "writes Aurora (5) and calls Claude through the Guardrail (6). It runs in a public "
+        "subnet with a public IP address, which is how it reaches ECR (Amazon Elastic Container "
+        "Registry) and AWS APIs without a NAT (network address translation) gateway. The image "
+        "is built by CodeBuild and tagged with its git commit.",
+        REPO + "infra/terraform/app/service.tf",
+    ),
+    node(
+        G[4],
+        R1,
+        GW,
         NH,
         "outside",
         "Amazon Bedrock",
-        "Claude Opus 4.6, Guardrail",
+        "Claude Opus 4.6",
         "Amazon Bedrock is AWS's service for calling foundation models such as Claude. Claude "
         "comes through the Anthropic SDK's AnthropicBedrock client, with IAM (AWS Identity and "
         "Access Management) credentials: SSO (single sign-on) on the laptop, the task role on "
-        "ECS (Amazon Elastic Container Service). No API key. A Bedrock Guardrail, which filters "
-        "what goes in and out of the model, checks every /api/agent call. Used by the agent, "
-        "ELN extraction, and literature curation.",
+        "ECS. No API key. MODEL is a cross-Region inference profile. Used by the agent, ELN "
+        "extraction, and literature curation. Model invocation logging records every request "
+        "and response, with the caller's identity, in CloudWatch Logs.",
         "https://docs.claude.com/en/docs/build-with-claude/claude-on-amazon-bedrock",
     ),
     node(
-        C[3],
-        RA,
-        DW,
+        G[5],
+        R1,
+        GW,
         NH,
-        "ops",
-        "CodeBuild, ECR",
-        "builds every image",
-        "AWS CodeBuild is AWS's managed build service; ECR (Amazon Elastic Container Registry) "
-        "stores container images. CodeBuild builds the app image and each Fargate task's image "
-        "into its own ECR repository; task image tags are a hash of their Dockerfile and task "
-        "script, and tags are immutable.",
-        REPO + "infra/terraform/app/app_build.tf",
+        "runtime",
+        "Bedrock Guardrail",
+        "on every agent call",
+        "Amazon Bedrock Guardrails filters what goes into and comes out of a model. IAM denies "
+        "any model call from the app that lacks this guardrail at a published version, so a code "
+        "change can't quietly drop it. Interventions raise a CloudWatch alarm.",
+        REPO + "infra/terraform/app/guardrail.tf",
     ),
     node(
-        C[4],
-        RA,
-        DW,
+        G[0],
+        R2,
+        GW,
         NH,
-        "ops",
-        "Budget, alarms, audit",
-        "$100 a month, email",
-        "AWS Budgets tracks spend against a limit; Amazon CloudWatch collects metrics and logs "
-        "and raises alarms; AWS CloudTrail records every API call made in the account. Here: a "
-        "budget on resources tagged project = ehr-rwe-eln, CloudWatch alarms (agent tokens, app "
-        "errors, Bedrock errors, Guardrail interventions) to email, and a CloudTrail trail kept "
-        "a year, with log file validation, so a changed or deleted log file can be detected.",
-        REPO + "infra/terraform/app/alarms.tf",
+        "runtime",
+        "Route 53",
+        "DNS for the app's domain",
+        "Amazon Route 53 is AWS's DNS (Domain Name System) service. A and AAAA alias records "
+        "point the app's domain at CloudFront, and two more records prove the domain to ACM. "
+        "The hosted zone is made in project-template's ops/dns, delegated from the parent "
+        "domain.",
+        REPO + "infra/terraform/app/web_domain.tf",
     ),
     node(
-        C[1],
-        RB,
-        DW,
+        G[1],
+        R2,
+        GW,
+        NH,
+        "ops",
+        "ACM",
+        "certificate for CloudFront",
+        "ACM (AWS Certificate Manager) issues the HTTPS certificate for the app's domain, "
+        "validated through DNS records in Route 53. CloudFront serves it, TLS (Transport Layer "
+        "Security) 1.2 at minimum.",
+        REPO + "infra/terraform/app/web_domain.tf",
+    ),
+    node(
+        G[2],
+        R2,
+        GW,
+        NH,
+        "ops",
+        "Secrets Manager",
+        "origin secret, DB password",
+        "AWS Secrets Manager holds the X-Origin-Verify value, which ECS injects into the task "
+        "so the app can check CloudFront's header, and the RDS-managed Aurora password, which "
+        "Express Mode still injects though the app signs in with an IAM token. Redshift's admin "
+        "password is managed there too; no code reads it.",
+        REPO + "infra/terraform/app/iam.tf",
+    ),
+    node(
+        G[3],
+        R2,
+        GW,
         NH,
         "data",
         "Aurora Serverless v2",
-        "PostgreSQL 18.6 + pgvector",
+        "PostgreSQL 18.6, pgvector",
         "Amazon Aurora is AWS's managed PostgreSQL-compatible database; Serverless v2 scales "
-        "its capacity with load. "
-        "App state and every module's results (dq, tte, eln, synth, curation), plus omop_stats, "
-        "the precomputed concept counts the agent reads, so public calls never reach Redshift. "
-        "Never holds OMOP. Pauses to zero when idle. Sits in private subnets, reached only "
-        "from the app's security group. The app signs in with an IAM (AWS Identity and Access "
-        "Management) authentication token that lasts 15 minutes, not a stored password.",
+        "its capacity with load. App state and every module's results (dq, tte, eln, synth, "
+        "curation), plus omop_stats, the precomputed concept counts the agent reads, so public "
+        "calls never reach Redshift. Never holds OMOP. Pauses to zero when idle and takes about "
+        "15 seconds to wake. Private subnets, reached only from the app and task security group "
+        "on port 5432. The app signs in with an IAM authentication token that lasts 15 minutes, "
+        "not a stored password.",
         REPO + "infra/terraform/foundation/aurora.tf",
     ),
     node(
-        C[2],
-        RB,
-        DW,
+        G[4],
+        R2,
+        GW,
+        NH,
+        "ops",
+        "CloudWatch Logs",
+        "app and Bedrock, 30 days",
+        "Amazon CloudWatch Logs keeps the app's request and agent logs, the build logs, and "
+        "every Bedrock request and response with the caller's identity, each for 30 days. "
+        "Prompts are kept as text, what public visitors type included. Metric filters turn log "
+        "lines into the token and 5xx metrics the alarms watch.",
+        REPO + "infra/terraform/app/bedrock_logging.tf",
+    ),
+    node(
+        G[5],
+        R2,
+        GW,
+        NH,
+        "ops",
+        "VPC, 3 zones",
+        "public and private subnets",
+        "VPC (Amazon Virtual Private Cloud): the project's private network, across three "
+        "Availability Zones. Two public subnets, with an internet gateway, hold the load "
+        "balancer, the app, and the Fargate tasks, each task with a public IP address, so there "
+        "is no NAT gateway (about $33 a month). Three private subnets with no route to the "
+        "internet hold Aurora and Redshift. Security groups, per-resource firewalls, let the "
+        "databases accept ports 5432 and 5439 only from the app and task group; that group may "
+        "send only HTTPS and those two ports. An S3 gateway endpoint, free, keeps bucket traffic "
+        "inside the VPC.",
+        REPO + "infra/terraform/foundation/network.tf",
+    ),
+    node(
+        G[0],
+        R3,
+        GW,
         NH,
         "data",
         "S3 Tables",
         "OMOP as Iceberg, cdm",
-        "S3 (Amazon Simple Storage Service) Tables stores Apache Iceberg tables in a table "
-        "bucket. The OMOP CDM v5.4 tables live there in namespace cdm, listed in the AWS Glue "
-        "Data Catalog, the index query engines use to find tables. AWS Lake Formation grants "
-        "each reader its tables.",
+        "S3 Tables stores Apache Iceberg tables in a table bucket. The OMOP CDM v5.4 tables "
+        "live there in namespace cdm, listed in the AWS Glue Data Catalog, the index query "
+        "engines use to find tables. AWS Lake Formation grants each reader, Redshift and the "
+        "synth and monitor tasks, its tables.",
         REPO + "infra/terraform/foundation/lake.tf",
     ),
     node(
-        C[3],
-        RB,
-        DW,
+        G[1],
+        R3,
+        GW,
         NH,
         "runtime",
         "Redshift Serverless",
@@ -315,49 +386,86 @@ s += [
         "staging Postgres. Billed per second of compute, capped at 150 RPU-hours (Redshift "
         "Processing Unit hours) a month. A Data API session (SQL over HTTPS, no driver) is "
         "billed until it ends, so RedshiftSession ends it when its block ends. Private "
-        "subnets, not publicly accessible.",
+        "subnets, not publicly accessible, port 5439 only from the app and task group.",
         REPO + "infra/terraform/foundation/redshift.tf",
     ),
     node(
-        C[4],
-        RB,
-        DW,
+        G[2],
+        R3,
+        GW,
         NH,
         "runtime",
         "Fargate tasks",
         "on demand, x86",
-        "AWS Fargate runs containers on ECS (Amazon Elastic Container Service) with no servers "
-        "to manage. Heavy jobs leave the laptop: gwas (PLINK 2 and REGENIE), exomiser, lirical, "
-        "bias "
-        "(BIAS-2015), and synth (synthetic releases and their reports); monitor, the privacy "
-        "checks, daily at 11:00 UTC; and bastion, started only when a laptop needs Aurora or "
-        "Redshift, reached through AWS Systems Manager Session Manager with ECS Exec, and "
-        "stopped after an hour. Billed only while a "
-        "task runs. Genomics inputs and outputs are in the genomics S3 (Amazon Simple Storage "
-        "Service) bucket.",
-        REPO + "infra/terraform/app",
+        "AWS Fargate runs containers on ECS with no servers to manage, billed only while a task "
+        "runs. gwas (PLINK 2 and REGENIE), exomiser, lirical, and bias (BIAS-2015) read and "
+        "write the genomics bucket. synth makes synthetic releases and their reports, and "
+        "monitor reruns the privacy checks daily; both read OMOP through Redshift and write to "
+        "Aurora. bastion starts only when a laptop needs Aurora or Redshift, is reached through "
+        "AWS Systems Manager Session Manager with ECS Exec, and stops after an hour.",
+        REPO + "infra/terraform/app/tasks.tf",
+    ),
+    node(
+        G[3],
+        R3,
+        GW,
+        NH,
+        "ops",
+        "EventBridge Scheduler",
+        "monitor, daily 11:00 UTC",
+        "Amazon EventBridge Scheduler starts the monitor task once a day at 11:00 UTC, with a "
+        "role that may only run that task and hand it its two roles.",
+        REPO + "infra/terraform/app/tasks.tf",
+    ),
+    node(
+        G[4],
+        R3,
+        GW,
+        NH,
+        "data",
+        "Genomics bucket",
+        "S3, study files and code",
+        "A private S3 bucket: the simulated genotype study the gwas, exomiser, lirical, and "
+        "bias tasks read and write, and the code each synth run fetches, one commit at a time.",
+        REPO + "infra/terraform/app/gwas.tf",
+    ),
+    # 1 DNS, 2 HTTPS, 3 origin, 4 task, 5 Aurora, 6 Claude, then the Guardrail.
+    arrow([(G[0] + 40, R1 + NH), (G[0] + 40, R2)], "1", G[0] + 48, (R1 + NH + R2) // 2 + 4),
+    arrow([(G[0] + GW, m1), (G[1], m1)], "2", G[0] + GW + 11, m1 - 6),
+    arrow([(G[1] + GW, m1), (G[2], m1)], "3", G[1] + GW + 11, m1 - 6),
+    arrow([(G[2] + GW, m1), (G[3], m1)], "4", G[2] + GW + 11, m1 - 6),
+    arrow([(G[3] + 80, R1 + NH), (G[3] + 80, R2)], "5", G[3] + 88, (R1 + NH + R2) // 2 + 4),
+    arrow([(G[3] + GW, m1), (G[4], m1)], "6", G[3] + GW + 11, m1 - 6),
+    arrow([(G[4] + GW, m1), (G[5], m1)]),
+    arrow([(G[1] + 80, R2), (G[1] + 80, R1 + NH)], "cert", G[1] + 88, (R1 + NH + R2) // 2 + 4),
+    arrow([(G[2] + 120, R2), (G[2] + 120, R2 - 17), (G[3] + 30, R2 - 17), (G[3] + 30, R1 + NH)]),
+    arrow([(G[3] + 130, R1 + NH), (G[3] + 130, R2 - 17), (G[4] + 40, R2 - 17), (G[4] + 40, R2)]),
+    arrow([(G[4] + 120, R1 + NH), (G[4] + 120, R2)], "logs", G[4] + 128, (R1 + NH + R2) // 2 + 4),
+    arrow([(G[0] + GW, m3), (G[1], m3)]),
+    arrow([(G[2], m3), (G[1] + GW, m3)]),
+    arrow([(G[3], m3), (G[2] + GW, m3)]),
+    arrow(
+        [(G[2] + 130, R3), (G[2] + 130, R3 - 27), (G[3] + 30, R3 - 27), (G[3] + 30, R2 + NH)],
+        "results",
+        G[2] + 138,
+        R3 - 32,
     ),
     arrow(
-        [(C[0] + DW / 2, RB), (C[0] + DW / 2, RA + NH)],
-        "HTTPS",
-        C[0] + DW / 2 + 8,
-        (RA + NH + RB) // 2 + 4,
+        [
+            (G[2] + 120, R3 + NH),
+            (G[2] + 120, R3 + NH + 16),
+            (G[4] + 80, R3 + NH + 16),
+            (G[4] + 80, R3 + NH),
+        ]
     ),
-    arrow([(C[0] + DW, ma), (C[1], ma)], "origin", C[0] + DW + 4, ma - 6),
-    arrow([(C[1] + DW, ma), (C[2], ma)], "agent", C[1] + DW + 8, ma - 6),
-    arrow(
-        [(C[1] + DW / 2, RA + NH), (C[1] + DW / 2, RB)], "read, write", C[1] + DW / 2 + 8, RB - 8
-    ),
-    arrow([(C[2] + DW, mb), (C[3], mb)]),
-    arrow([(C[4], mb), (C[3] + DW, mb)]),
 ]
 
-# Laptop.
-RL = 300
+# Laptop. Each box sits under the AWS box it reaches.
+RL = 435
 s.append(
     panel(
         40,
-        265,
+        400,
         1160,
         110,
         "The laptop",
@@ -367,21 +475,9 @@ s.append(
 )
 s += [
     node(
-        C[0],
+        G[0],
         RL,
-        DW,
-        NH,
-        "ops",
-        "MCP server",
-        "stdio, for Claude Code",
-        "The agent's four read-only tools for Claude Code, over stdio (agents/mcp_server.py, "
-        ".mcp.json). Nothing serves MCP on the public demo.",
-        REPO + "src/ehr_rwe_eln/agents/mcp_server.py",
-    ),
-    node(
-        C[1],
-        RL,
-        DW,
+        GW,
         NH,
         "runtime",
         "Compose Postgres",
@@ -392,22 +488,23 @@ s += [
         REPO + "docker-compose.yml",
     ),
     node(
-        C[2],
+        G[1],
         RL,
-        DW,
+        GW,
         NH,
         "runtime",
         "hades container",
         "OHDSI R tools",
         "R 4.6.1 and Java 21 with OHDSI HADES: DataQualityDashboard, CohortMethod, and "
-        "TrialEmulation. scripts/hades.py starts the bastion task, opens a tunnel, and connects "
-        "over JDBC with a one-hour IAM (AWS Identity and Access Management) password.",
+        "TrialEmulation. scripts/hades.py starts the bastion task, opens a Session Manager "
+        "tunnel through it, and connects to Redshift over JDBC with a one-hour IAM (AWS "
+        "Identity and Access Management) password.",
         REPO + "docker/hades.Dockerfile",
     ),
     node(
-        C[3],
+        G[2],
         RL,
-        DW,
+        GW,
         NH,
         "ops",
         "scripts/*.py",
@@ -417,9 +514,21 @@ s += [
         REPO + "scripts",
     ),
     node(
-        C[4],
+        G[3],
         RL,
-        DW,
+        GW,
+        NH,
+        "ops",
+        "MCP server",
+        "stdio, for Claude Code",
+        "The agent's four read-only tools for Claude Code, over stdio (agents/mcp_server.py, "
+        ".mcp.json). Nothing serves MCP on the public demo.",
+        REPO + "src/ehr_rwe_eln/agents/mcp_server.py",
+    ),
+    node(
+        G[4],
+        RL,
+        GW,
         NH,
         "runtime",
         "hail container",
@@ -429,20 +538,102 @@ s += [
         "run_gwas.py compares the two variant by variant.",
         REPO + "docker/hail.Dockerfile",
     ),
-    arrow(
-        [
-            (C[1] + DW, RL + 16),
-            (C[2] - 12, RL + 16),
-            (C[2] - 12, RB + NH - 10),
-            (C[2], RB + NH - 10),
-        ]
+    arrow([(G[0] + 80, RL), (G[0] + 80, R3 + NH)], "publish", G[0] + 88, 378),
+    arrow([(G[1] + 80, RL), (G[1] + 80, R3 + NH)], "JDBC, via bastion", G[1] + 88, 378),
+    arrow([(G[2] + 40, RL), (G[2] + 40, R3 + NH)], "start", G[2] + 48, 378),
+]
+
+# Build, alerts, audit.
+RO = 560
+s.append(
+    panel(
+        40,
+        525,
+        1160,
+        110,
+        "AWS: build, alerts, audit",
+        "How images are built, how problems reach the maintainer, and the account's record.",
+    )
+)
+s += [
+    node(
+        G[0],
+        RO,
+        GW,
+        NH,
+        "ops",
+        "CodeBuild",
+        "builds every image",
+        "AWS CodeBuild is AWS's managed build service. It builds the app image and each Fargate "
+        "task's image, x86, and pushes it to ECR. Task image tags are a hash of their "
+        "Dockerfile and task script.",
+        REPO + "infra/terraform/app/app_build.tf",
     ),
-    arrow(
-        [(C[2] + DW, RL + 16), (C[3] - 14, RL + 16), (C[3] - 14, RB + NH - 6), (C[3], RB + NH - 6)]
+    node(
+        G[1],
+        RO,
+        GW,
+        NH,
+        "ops",
+        "ECR",
+        "one repository per image",
+        "ECR (Amazon Elastic Container Registry) stores the container images: the app and the "
+        "bias, exomiser, gwas, lirical, and synth tasks, each in its own repository with "
+        "immutable tags. ECS and Fargate pull from it.",
+        REPO + "infra/terraform/app/ecr.tf",
     ),
-    arrow(
-        [(C[3] + DW, RL + 16), (C[4] - 14, RL + 16), (C[4] - 14, RB + NH - 6), (C[4], RB + NH - 6)]
+    node(
+        G[2],
+        RO,
+        GW,
+        NH,
+        "ops",
+        "CloudWatch alarms",
+        "four alarms, to SNS",
+        "Amazon CloudWatch alarms: agent tokens past 80% of the daily limit, app 5xx responses, "
+        "Bedrock throttles and errors, and Guardrail interventions. Each publishes to SNS.",
+        REPO + "infra/terraform/app/alarms.tf",
     ),
+    node(
+        G[3],
+        RO,
+        GW,
+        NH,
+        "ops",
+        "SNS",
+        "alerts topic, to email",
+        "SNS (Amazon Simple Notification Service) sends each alarm to the maintainer's email. "
+        "AWS emails a confirmation link first; alarms arrive only after it is clicked.",
+        REPO + "infra/terraform/app/alarms.tf",
+    ),
+    node(
+        G[4],
+        RO,
+        GW,
+        NH,
+        "ops",
+        "AWS Budgets",
+        "$100 a month, email",
+        "AWS Budgets tracks spend against a limit: $100 a month on resources tagged project = "
+        "ehr-rwe-eln, credits excluded, with email at 50% and 80% of actual spend and 100% of "
+        "forecast. It emails directly, not through SNS.",
+        REPO + "infra/terraform/foundation/budget.tf",
+    ),
+    node(
+        G[5],
+        RO,
+        GW,
+        NH,
+        "ops",
+        "CloudTrail",
+        "a year in S3, validated",
+        "AWS CloudTrail records every AWS API call in the account, every Region, kept a year "
+        "in a private S3 bucket. Log file validation signs a digest of each file, so a changed "
+        "or deleted log can be detected. The only record of bastion port-forwarding sessions.",
+        REPO + "infra/terraform/foundation/audit.tf",
+    ),
+    arrow([(G[0] + GW, RO + NH // 2), (G[1], RO + NH // 2)]),
+    arrow([(G[2] + GW, RO + NH // 2), (G[3], RO + NH // 2)]),
 ]
 s.append(f'<g transform="translate(0,{SHIFT})">')
 
