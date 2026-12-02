@@ -20,6 +20,8 @@ STYLE = {
     "data": ("#E7F3EC", "#2F8F5B", ""),
     "ops": ("#EEF1F5", "#6B7A8C", ""),
     "outside": ("#FFFFFF", "#8A8F98", ' stroke-dasharray="6 4"'),
+    "secure": ("#E8F1FB", "#2B6CB0", ""),
+    "gap": ("#FDEDED", "#C53030", ""),
 }
 REPO = "https://github.com/toddcreasy/ehr-rwe-eln/blob/main/"
 MOD = REPO + "docs/modules/"
@@ -76,7 +78,9 @@ window.addEventListener("load", function () {
 ]]></script>"""
 ARROW = (
     '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
-    'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3E4C59"/></marker></defs>'
+    'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3E4C59"/></marker>'
+    '<marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
+    'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#C53030"/></marker></defs>'
 )
 
 
@@ -105,6 +109,17 @@ def panel(x, y, w, h, label, note):
     )
 
 
+def lock(x, y, note):
+    """A padlock with its top left at (x, y): the box it sits on is encrypted at rest."""
+    return (
+        f'<g class="h"><title>{esc(note)}</title>'
+        f'<rect x="{x - 3}" y="{y - 2}" width="16" height="17" fill="#FAFBFC"/>'
+        f'<path d="M{x + 2},{y + 6} v-2.5 a3,3 0 0 1 6,0 v2.5" fill="none" stroke="#2B6CB0" '
+        f'stroke-width="1.6"/><rect x="{x}" y="{y + 6}" width="10" height="7.5" rx="1.5" '
+        f'fill="#2B6CB0"/></g>'
+    )
+
+
 def node(x, y, w, h, kind, name, sub, note, link=None):
     fill, stroke, dash = STYLE[kind]
     cx = x + w / 2
@@ -121,20 +136,22 @@ def node(x, y, w, h, kind, name, sub, note, link=None):
     return f'<g class="h">{body}</g>'
 
 
-def arrow(points, label="", lx=None, ly=None, anchor="start"):
+def arrow(points, label="", lx=None, ly=None, anchor="start", plain=False):
     pts = " ".join(f"{x},{y}" for x, y in points)
+    # plain: a hop that isn't encrypted, dashed in red.
+    stroke = '#C53030" stroke-dasharray="5 3' if plain else "#3E4C59"
     out = (
-        f'<g><polyline points="{pts}" fill="none" stroke="#3E4C59" stroke-width="1.5" '
-        f'marker-end="url(#arr)"/>'
+        f'<g><polyline points="{pts}" fill="none" stroke="{stroke}" stroke-width="1.5" '
+        f'marker-end="url(#{"arrp" if plain else "arr"})"/>'
     )
     if label:
         out += f'<text x="{lx}" y="{ly}" class="e" text-anchor="{anchor}">{esc(label)}</text>'
     return out + "</g>"
 
 
-W, H = 1240, 1410
+W, H = 1240, 1565
 # Everything below the AWS and laptop panels moves down this far.
-SHIFT = 460
+SHIFT = 585
 NH, DW = 56, 190
 C = [60, 290, 520, 750, 980]
 s = header(
@@ -433,7 +450,7 @@ s += [
     arrow([(G[0] + 40, R1 + NH), (G[0] + 40, R2)], "1", G[0] + 48, (R1 + NH + R2) // 2 + 4),
     arrow([(G[0] + GW, m1), (G[1], m1)], "2", G[0] + GW + 11, m1 - 6),
     arrow([(G[1] + GW, m1), (G[2], m1)], "3", G[1] + GW + 11, m1 - 6),
-    arrow([(G[2] + GW, m1), (G[3], m1)], "4", G[2] + GW + 11, m1 - 6),
+    arrow([(G[2] + GW, m1), (G[3], m1)], "4", G[2] + GW + 11, m1 - 6, plain=True),
     arrow([(G[3] + 80, R1 + NH), (G[3] + 80, R2)], "5", G[3] + 88, (R1 + NH + R2) // 2 + 4),
     arrow([(G[3] + GW, m1), (G[4], m1)], "6", G[3] + GW + 11, m1 - 6),
     arrow([(G[4] + GW, m1), (G[5], m1)]),
@@ -603,7 +620,9 @@ s += [
         "SNS",
         "alerts topic, to email",
         "SNS (Amazon Simple Notification Service) sends each alarm to the maintainer's email. "
-        "AWS emails a confirmation link first; alarms arrive only after it is clicked.",
+        "AWS emails a confirmation link first; alarms arrive only after it is clicked. Not "
+        "encrypted at rest: that needs a customer managed key CloudWatch may use, about $1 a "
+        "month, and the topic carries only alarm text.",
         REPO + "infra/terraform/app/alarms.tf",
     ),
     node(
@@ -635,6 +654,163 @@ s += [
     arrow([(G[0] + GW, RO + NH // 2), (G[1], RO + NH // 2)]),
     arrow([(G[2] + GW, RO + NH // 2), (G[3], RO + NH // 2)]),
 ]
+# Security, hop by hop: how each connection is encrypted, who may make it, and from where.
+RS = 685
+s.append(
+    panel(
+        40,
+        650,
+        1160,
+        110,
+        "Security between services",
+        "How each step of a request is encrypted, how the caller proves who it is, and which "
+        "network rule lets it through. A lock on a box above means its data is encrypted at "
+        "rest; hover the lock for the key. Every AWS API call, the Data API included, is "
+        "HTTPS signed with IAM credentials.",
+    )
+)
+s += [
+    node(
+        G[0],
+        RS,
+        GW,
+        NH,
+        "secure",
+        "1-2 to CloudFront",
+        "HTTPS, TLS 1.2 or later",
+        "Route 53 answers the DNS lookup; the browser then connects to CloudFront over HTTPS "
+        "with the ACM certificate. CloudFront requires TLS 1.2 or later (policy "
+        "TLSv1.2_2021) and redirects plain HTTP to HTTPS. No sign-in: the demo is public, "
+        "and /api/agent is bounded by its token and per-address limits instead.",
+        REPO + "infra/terraform/app/web_domain.tf",
+    ),
+    node(
+        G[1],
+        RS,
+        GW,
+        NH,
+        "secure",
+        "3 to load balancer",
+        "HTTPS, secret header",
+        "CloudFront connects to the load balancer over HTTPS only, TLS 1.2, and adds the "
+        "X-Origin-Verify secret from Secrets Manager. The load balancer's listener uses AWS's "
+        "TLS 1.3 policy with post-quantum key exchange (ELBSecurityPolicy-TLS13-1-2-Ext1-PQ-"
+        "2025-09) on port 443; port 80 is open in its security group but has no listener. The "
+        "secret doesn't stop a direct call to the Express URL: the app uses it, compared in "
+        "constant time, only to decide whether to trust CloudFront's visitor address.",
+        REPO + "src/ehr_rwe_eln/api/limits.py",
+    ),
+    node(
+        G[2],
+        RS,
+        GW,
+        NH,
+        "gap",
+        "4 to the app",
+        "plain HTTP, in the VPC",
+        "The one hop that isn't encrypted. The load balancer forwards HTTP to the task on port "
+        "8000, health checks included; ECS Express Mode sets up this target group. It stays "
+        "inside the VPC, and the task's security group accepts port 8000 only from the load "
+        "balancer's group. Encrypting it would need a certificate in the container.",
+        REPO + "infra/terraform/app/service.tf",
+    ),
+    node(
+        G[3],
+        RS,
+        GW,
+        NH,
+        "secure",
+        "5 to Aurora",
+        "TLS, 15-minute IAM token",
+        "Aurora refuses unencrypted connections (rds.force_ssl = 1, TLS 1.2 at minimum), and "
+        "the app connects with sslmode=require, which encrypts but doesn't check the server's "
+        "certificate. It signs in with an IAM authentication token from its task role that "
+        "lasts 15 minutes; no password is stored. Port 5432 is open only to the app and task "
+        "security group.",
+        REPO + "src/ehr_rwe_eln/config.py",
+    ),
+    node(
+        G[4],
+        RS,
+        GW,
+        NH,
+        "secure",
+        "6 to Bedrock",
+        "HTTPS, IAM, Guardrail",
+        "Calls go to Bedrock's HTTPS endpoint, signed with the task role's credentials (SigV4, "
+        "AWS's request signing); there is no API key. IAM denies any model call that lacks the "
+        "Guardrail at a published version. Bedrock logs each request and response, with the "
+        "caller, to CloudWatch Logs.",
+        REPO + "infra/terraform/app/iam.tf",
+    ),
+    node(
+        G[5],
+        RS,
+        GW,
+        NH,
+        "secure",
+        "The lake",
+        "TLS, IAM, Lake Formation",
+        "Redshift refuses unencrypted connections (require_ssl = true). Scripts and the synth "
+        "and monitor tasks query it through the Redshift Data API, HTTPS with IAM. The hades "
+        "container connects over JDBC through a Session Manager tunnel with a one-hour IAM "
+        "password; SSL is on, but the certificate isn't checked, since its name can't match "
+        "through the tunnel. Redshift reads S3 Tables with its own IAM role, and Lake Formation "
+        "grants each reader its tables. Port 5439 is open only to the app and task security "
+        "group.",
+        REPO + "infra/terraform/foundation/lake.tf",
+    ),
+]
+
+# Encrypted at rest. No customer managed keys anywhere: each is $1 a month, for synthetic data.
+KMS = "KMS (AWS Key Management Service)"
+s += [
+    lock(
+        G[3] + GW - 26,
+        R2 - 8,
+        "Encrypted at rest: Aurora's storage, backups, and snapshots, with the AWS managed "
+        f"{KMS} key for RDS (Amazon Relational Database Service).",
+    ),
+    lock(
+        G[1] + GW - 26,
+        R3 - 8,
+        "Encrypted at rest with an AWS owned key, Redshift Serverless's default.",
+    ),
+    lock(
+        G[0] + GW - 26,
+        R3 - 8,
+        "Encrypted at rest: SSE-S3 (server-side encryption with keys S3 manages, AES-256), "
+        "the table bucket's default.",
+    ),
+    lock(
+        G[4] + GW - 26,
+        R3 - 8,
+        "Encrypted at rest with SSE-S3 (keys S3 manages, AES-256). Public access blocked, and "
+        "the bucket policy refuses any request not made over TLS.",
+    ),
+    lock(
+        G[2] + GW - 26,
+        R2 - 8,
+        f"Encrypted at rest: each secret with the AWS managed {KMS} key for Secrets Manager.",
+    ),
+    lock(
+        G[4] + GW - 26,
+        R2 - 8,
+        "Encrypted at rest by CloudWatch Logs with keys it manages; no customer managed key.",
+    ),
+    lock(
+        G[1] + GW - 26,
+        RO - 8,
+        "Encrypted at rest: all nine repositories use AES-256 with keys AWS manages.",
+    ),
+    lock(
+        G[5] + GW - 26,
+        RO - 8,
+        "Encrypted at rest with SSE-S3 (keys S3 manages, AES-256). Private, TLS only, and each "
+        "hour's log files are covered by a signed digest.",
+    ),
+]
+
 s.append(f'<g transform="translate(0,{SHIFT})">')
 
 # Modules.
@@ -999,7 +1175,7 @@ s += [
 
 # Legend.
 LY = 810
-s.append(panel(40, LY, 1160, 120, "Key", "Box colors."))
+s.append(panel(40, LY, 1160, 150, "Key", "Box colors, the lock, and the dashed arrow."))
 for i, (kind, name, sub) in enumerate(
     [
         ("module", "Module", "Python package"),
@@ -1007,9 +1183,19 @@ for i, (kind, name, sub) in enumerate(
         ("runtime", "Runtime", "services, containers"),
         ("ops", "Operations", "scripts, checks"),
         ("outside", "Outside", "not ours"),
+        ("secure", "Security", "a protected hop"),
     ]
 ):
-    s.append(node(60 + i * 230, LY + 40, DW, NH, kind, name, sub, f"{name}: {sub}"))
+    s.append(node(60 + i * 188, LY + 40, 170, NH, kind, name, sub, f"{name}: {sub}"))
+s.append(lock(62, LY + 113, "Encrypted at rest."))
+s.append(
+    f'<text x="80" y="{LY + 125}" class="s">Encrypted at rest; hover the lock for the key.</text>'
+)
+s.append(arrow([(400, LY + 121), (440, LY + 121)], plain=True))
+s.append(
+    f'<text x="450" y="{LY + 125}" class="s">Not encrypted in transit (step 4, inside the '
+    "VPC). Every other arrow is encrypted.</text>"
+)
 s.append("</g>")
 s.append("</svg>")
 (OUT / "architecture.svg").write_text("\n".join(s) + "\n")
